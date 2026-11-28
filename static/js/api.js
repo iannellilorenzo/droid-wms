@@ -1,7 +1,11 @@
 export async function apiRequest(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set('X-Requested-With', 'droid-wms');
+
   const response = await fetch(url, {
     credentials: 'same-origin',
     ...options,
+    headers,
   });
 
   if (response.status === 401) {

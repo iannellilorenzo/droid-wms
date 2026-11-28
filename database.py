@@ -14,6 +14,27 @@ from config import SETTINGS
 DB_LOCK = threading.RLock()
 
 
+class DomainError(Exception):
+    def __init__(self, message: str, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+
+def parse_specs_json(raw: Any) -> dict[str, str]:
+    if isinstance(raw, dict):
+        return {str(k): str(v) for k, v in raw.items() if v is not None and str(v).strip()}
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(str(raw))
+        if isinstance(parsed, dict):
+            return {str(k): str(v) for k, v in parsed.items() if v is not None and str(v).strip()}
+    except Exception:
+        pass
+    return {}
+
+
 class Database:
     def __init__(self, db_path: Path, backup_dir: Path) -> None:
         self.db_path = db_path
@@ -56,10 +77,7 @@ class Database:
                     )
                     """
                 )
-                cols = {
-                    row["name"]
-                    for row in conn.execute("PRAGMA table_info(prodotti)").fetchall()
-                }
+                cols = {row["name"] for row in conn.execute("PRAGMA table_info(prodotti)").fetchall()}
                 if "prezzo_eur" in cols and "prezzo" not in cols:
                     self._price_col = "prezzo_eur"
                 elif "prezzo" not in cols:
@@ -76,9 +94,25 @@ class Database:
                 if "updated_at" not in cols:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN updated_at TEXT DEFAULT CURRENT_TIMESTAMP")
 
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS movimenti (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        prodotto_id INTEGER,
+                        titolo_snapshot TEXT NOT NULL,
+                        delta INTEGER NOT NULL,
+                        giacenza_prima INTEGER NOT NULL,
+                        giacenza_dopo INTEGER NOT NULL,
+                        motivo TEXT NOT NULL DEFAULT 'manuale',
+                        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """
+                )
+
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_prodotti_esposto ON prodotti(esposto)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_prodotti_codice_mw ON prodotti(codice_mw)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_prodotti_ean ON prodotti(ean)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_movimenti_created ON movimenti(created_at DESC)")
 
     @property
     def select_cols(self) -> str:
@@ -111,23 +145,167 @@ class Database:
             with conn:
                 conn.execute("DELETE FROM prodotti WHERE giacenza <= 0")
                 conn.execute("UPDATE prodotti SET giacenza_base = giacenza, updated_at = CURRENT_TIMESTAMP")
+                conn.execute("DELETE FROM movimenti")
         with DB_LOCK, self.connect() as conn:
             conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
         return backup_file
 
 
+class ProductRepository:
+    def __init__(self, database: Database) -> None:
+        self.db = database
+
+    def list_all(self) -> list[sqlite3.Row]:
+        with DB_LOCK, self.db.connect() as conn:
+            return conn.execute(
+                f"SELECT {self.db.select_cols} FROM prodotti ORDER BY esposto DESC, titolo ASC"
+            ).fetchall()
+
+    def get_by_id(self, pid: int) -> sqlite3.Row:
+        with DB_LOCK, self.db.connect() as conn:
+            row = conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+            if not row:
+                raise DomainError("Prodotto non trovato", 404)
+            return row
+
+    def create(
+        self,
+        *,
+        codice_mw: str | None,
+        ean: str | None,
+        titolo: str,
+        prezzo: float | None,
+        giacenza: int,
+    ) -> sqlite3.Row:
+        try:
+            with DB_LOCK, self.db.connect() as conn:
+                with conn:
+                    cur = conn.execute(
+                        f"""
+                        INSERT INTO prodotti (codice_mw, ean, titolo, specifiche, {self.db.price_column}, giacenza, giacenza_base, esposto)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+                        """,
+                        (codice_mw, ean, titolo, json.dumps({}), prezzo, giacenza, giacenza),
+                    )
+                    pid = int(cur.lastrowid)
+                    if giacenza > 0:
+                        conn.execute(
+                            """
+                            INSERT INTO movimenti (prodotto_id, titolo_snapshot, delta, giacenza_prima, giacenza_dopo, motivo)
+                            VALUES (?, ?, ?, 0, ?, 'creazione')
+                            """,
+                            (pid, titolo, giacenza, giacenza),
+                        )
+                    return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+        except sqlite3.IntegrityError as exc:
+            raise DomainError("Codice PIM o EAN già presente in inventario", 409) from exc
+
+    def delete(self, pid: int) -> None:
+        with DB_LOCK, self.db.connect() as conn:
+            with conn:
+                cur = conn.execute("DELETE FROM prodotti WHERE id = ?", (pid,))
+                if cur.rowcount == 0:
+                    raise DomainError("Prodotto non trovato", 404)
+
+    def adjust_quantity(self, pid: int, delta: int, motivo: str = "manuale") -> tuple[sqlite3.Row, int | None]:
+        with DB_LOCK, self.db.connect() as conn:
+            with conn:
+                row = conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+                if not row:
+                    raise DomainError("Prodotto non trovato", 404)
+                before = int(row["giacenza"] or 0)
+                after = max(0, before + delta)
+                real_delta = after - before
+                movement_id: int | None = None
+
+                if real_delta != 0:
+                    conn.execute(
+                        "UPDATE prodotti SET giacenza = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (after, pid),
+                    )
+                    cur = conn.execute(
+                        """
+                        INSERT INTO movimenti (prodotto_id, titolo_snapshot, delta, giacenza_prima, giacenza_dopo, motivo)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (pid, row["titolo"], real_delta, before, after, motivo),
+                    )
+                    movement_id = int(cur.lastrowid)
+
+                updated = conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+                return updated, movement_id
+
+    def undo_movement(self, movement_id: int) -> sqlite3.Row:
+        with DB_LOCK, self.db.connect() as conn:
+            with conn:
+                mov = conn.execute("SELECT * FROM movimenti WHERE id = ?", (movement_id,)).fetchone()
+                if not mov:
+                    raise DomainError("Movimento non trovato o già annullato", 404)
+                pid = mov["prodotto_id"]
+                if not pid:
+                    raise DomainError("Prodotto non più esistente", 404)
+                prod = conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+                if not prod:
+                    raise DomainError("Prodotto non più esistente", 404)
+
+                restored = max(0, int(prod["giacenza"] or 0) - int(mov["delta"]))
+                conn.execute(
+                    "UPDATE prodotti SET giacenza = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (restored, pid),
+                )
+                conn.execute("DELETE FROM movimenti WHERE id = ?", (movement_id,))
+                return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+
+    def set_esposto(self, pid: int, esposto: bool) -> sqlite3.Row:
+        with DB_LOCK, self.db.connect() as conn:
+            with conn:
+                cur = conn.execute(
+                    "UPDATE prodotti SET esposto = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (1 if esposto else 0, pid),
+                )
+                if cur.rowcount == 0:
+                    raise DomainError("Prodotto non trovato", 404)
+                return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+
+    def set_price(self, pid: int, prezzo: float | None) -> sqlite3.Row:
+        with DB_LOCK, self.db.connect() as conn:
+            with conn:
+                cur = conn.execute(
+                    f"UPDATE prodotti SET {self.db.price_column} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (prezzo, pid),
+                )
+                if cur.rowcount == 0:
+                    raise DomainError("Prodotto non trovato", 404)
+                return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+
+    def set_ean(self, pid: int, ean: str) -> sqlite3.Row:
+        try:
+            with DB_LOCK, self.db.connect() as conn:
+                with conn:
+                    cur = conn.execute(
+                        "UPDATE prodotti SET ean = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (ean, pid),
+                    )
+                    if cur.rowcount == 0:
+                        raise DomainError("Prodotto non trovato", 404)
+                    return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+        except sqlite3.IntegrityError as exc:
+            raise DomainError("Questo EAN è già associato a un altro prodotto", 409) from exc
+
+    def list_recent_movements(self, limit: int = 40) -> list[dict[str, Any]]:
+        with DB_LOCK, self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, prodotto_id, titolo_snapshot, delta, giacenza_prima, giacenza_dopo, motivo,
+                       strftime('%H:%M', created_at, 'localtime') AS ora
+                  FROM movimenti
+                 ORDER BY id DESC
+                 LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+
 db = Database(SETTINGS.db_path, SETTINGS.backup_dir)
-
-
-def parse_specs_json(raw: Any) -> dict[str, str]:
-    if isinstance(raw, dict):
-        return {str(k): str(v) for k, v in raw.items() if v is not None and str(v).strip()}
-    if not raw:
-        return {}
-    try:
-        parsed = json.loads(str(raw))
-        if isinstance(parsed, dict):
-            return {str(k): str(v) for k, v in parsed.items() if v is not None and str(v).strip()}
-    except Exception:
-        pass
-    return {}
+products_repo = ProductRepository(db)

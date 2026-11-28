@@ -21,6 +21,15 @@
     font: inherit;
     color: inherit;
   }
+
+  dialog {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    max-width: none;
+    max-height: none;
+  }
 }
 
 @layer tokens {
@@ -60,6 +69,12 @@
 }
 
 @layer layout {
+  .login-shell {
+    max-width: 380px;
+    margin: 0 auto;
+    padding: 16vh 14px 24px;
+  }
+
   .topbar {
     position: sticky;
     top: 0;
@@ -176,6 +191,7 @@
     color: #04131c;
     font-weight: 700;
     font-size: 13.5px;
+    text-decoration: none;
     cursor: pointer;
     transition: opacity 0.15s ease, transform 0.08s ease;
   }
@@ -205,7 +221,6 @@
     width: 100%;
   }
 
-  /* Filter panel */
   .filter-drawer {
     margin-top: 8px;
     padding: 10px;
@@ -223,7 +238,6 @@
     margin-bottom: 10px;
   }
 
-  /* Product Card */
   .product-list {
     display: flex;
     flex-direction: column;
@@ -406,7 +420,7 @@
     margin-bottom: 8px;
   }
 
-  /* Dropdown & Bottom Sheets */
+  /* Dropdown */
   .menu-wrap {
     position: relative;
   }
@@ -415,7 +429,7 @@
     position: absolute;
     right: 0;
     top: 44px;
-    width: 240px;
+    width: 245px;
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
@@ -440,26 +454,27 @@
     background: var(--bg-surface);
   }
 
-  .sheet-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.72);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    padding: 12px;
-    z-index: 50;
+  /* Native <dialog> Bottom Sheets */
+  .sheet-dialog {
+    width: 100%;
+    max-width: 480px;
+    margin: auto auto 12px;
+    padding: 0 12px;
+  }
+
+  .sheet-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.74);
+    backdrop-filter: blur(3px);
   }
 
   .sheet {
-    width: 100%;
-    max-width: 480px;
-    max-height: 88vh;
+    max-height: 86vh;
     overflow-y: auto;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
     padding: 16px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
   }
 
   .sheet__header {
@@ -513,16 +528,30 @@
     text-shadow: 0 1px 3px #000;
   }
 
-  /* Toast */
+  /* Movement Log Row */
+  .mov-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 12.5px;
+  }
+
+  /* Toast with Undo action */
   .toast {
     position: fixed;
     left: 50%;
     bottom: 20px;
     transform: translateX(-50%) translateY(20px);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
     background: var(--bg-elevated);
     color: var(--text-primary);
     border: 1px solid var(--border-strong);
-    padding: 9px 16px;
+    padding: 8px 14px;
     border-radius: var(--radius-pill);
     font-size: 13px;
     font-weight: 600;
@@ -535,18 +564,29 @@
 
   .toast--visible {
     opacity: 1;
+    pointer-events: auto;
     transform: translateX(-50%) translateY(0);
+  }
+
+  .toast__undo {
+    background: var(--accent-blue-bg);
+    color: var(--accent-blue);
+    border: 1px solid var(--accent-blue-border);
+    border-radius: var(--radius-pill);
+    padding: 2px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
   }
 }
 
 @layer utilities {
-  .hidden {
-    display: none;
-  }
-
+  .hidden { display: none; }
   .mb-8 { margin-bottom: 8px; }
   .mb-12 { margin-bottom: 12px; }
   .text-muted { color: var(--text-secondary); }
   .text-amber { color: var(--amber-fg); }
+  .text-emerald { color: var(--emerald-fg); }
+  .text-rose { color: var(--rose-fg); }
   .text-sm { font-size: 12.5px; }
 }

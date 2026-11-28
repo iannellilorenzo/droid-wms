@@ -25,7 +25,7 @@ _load_dotenv(BASE_DIR / ".env")
 @dataclass(frozen=True)
 class Settings:
     app_title: str = "droid-wms"
-    version: str = "4.0.0"
+    version: str = "5.0.0"
     base_dir: Path = BASE_DIR
     static_dir: Path = BASE_DIR / "static"
     db_path: Path = Path(os.getenv("DB_PATH", str(BASE_DIR / "inventario.db")))
@@ -40,7 +40,7 @@ class Settings:
         generate_password_hash(os.getenv("CLOSE_PIN", "1979")),
     )
     session_cookie_name: str = "droid_wms_session"
-    session_max_age: int = 60 * 60 * 24 * 30  # 30 giorni
+    session_max_age: int = 60 * 60 * 24 * 30
 
 
 @dataclass(frozen=True)
