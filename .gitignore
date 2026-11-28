@@ -1,8 +1,10 @@
-venv/
-__pycache__/
-*.pyc
-security.json
-inventario.db
-backups/
+*.bak
 *.csv
 *.log
+*.pyc
+.env
+__pycache__/
+backups/
+inventario.db
+security.json
+venv/
