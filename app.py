@@ -491,7 +491,7 @@ HTML_SPA = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>droid-wms v3.3.0</title>
+<title>droid-wms v3.3.1</title>
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1103,12 +1103,16 @@ HTML_SPA = r"""<!doctype html>
     </div>
     <div id="eanProductLabel" style="font-size:12.5px;color:var(--muted);margin-bottom:10px;line-height:1.3;"></div>
 
-    <div id="eanCameraBox" style="position:relative;width:100%;height:190px;background:#09090b;border:1px solid var(--border);border-radius:12px;overflow:hidden;margin-bottom:10px;display:none;">
-      <video id="eanVideo" playsinline autoplay muted style="width:100%;height:100%;object-fit:cover;"></video>
+    <div id="eanCameraBox" style="position:relative;width:100%;height:200px;background:#09090b;border:1px solid var(--border);border-radius:12px;overflow:hidden;margin-bottom:10px;display:none;">
+      <video id="eanVideo" playsinline webkit-playsinline autoplay muted style="width:100%;height:100%;object-fit:cover;"></video>
       <div style="position:absolute;inset:28% 12%;border:2px solid var(--blue);border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,0.45);pointer-events:none;"></div>
       <div style="position:absolute;bottom:8px;left:0;right:0;text-align:center;font-size:11.5px;color:#e4e4e7;text-shadow:0 1px 3px #000;">Inquadra il codice a barre del cartellino MW</div>
     </div>
     <div id="eanScanStatus" style="font-size:12px;color:var(--amber);margin-bottom:8px;display:none;"></div>
+    <div style="margin-bottom:10px;">
+      <input type="file" id="eanPhotoInput" accept="image/*" capture="environment" style="display:none;" onchange="handleEanPhotoFile(event)">
+      <button type="button" class="btn-sec" style="width:100%;font-size:12.5px;" onclick="document.getElementById('eanPhotoInput').click()">📸 Scatta foto al cartellino (fallback Safari/Firefox)</button>
+    </div>
 
     <form onsubmit="submitManualEan(event)">
       <label class="lbl">Codice EAN (12 o 13 cifre)</label>
@@ -1983,6 +1987,49 @@ function openReportModal() {
 let _eanTargetId = null;
 let _eanStream = null;
 let _eanScanActive = false;
+let _zxingLoadPromise = null;
+
+function ensureZxingLoaded() {
+  if (window.ZXing) return Promise.resolve(window.ZXing);
+  if (_zxingLoadPromise) return _zxingLoadPromise;
+  _zxingLoadPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
+    s.async = true;
+    s.onload = () => window.ZXing ? resolve(window.ZXing) : reject(new Error('ZXing non inizializzato'));
+    s.onerror = () => { _zxingLoadPromise = null; reject(new Error('Impossibile caricare decoder ZXing')); };
+    document.head.appendChild(s);
+  });
+  return _zxingLoadPromise;
+}
+
+function decodeCanvasWithZxing(ZXing, canvas) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const rgba = imgData.data;
+  const len = canvas.width * canvas.height;
+  const luminances = new Uint8ClampedArray(len);
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+    luminances[j] = ((rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8);
+  }
+  const source = new ZXing.PlanarYUVLuminanceSource(
+    luminances, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height, false
+  );
+  const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source));
+  const hints = new Map();
+  hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+    ZXing.BarcodeFormat.EAN_13,
+    ZXing.BarcodeFormat.EAN_8,
+    ZXing.BarcodeFormat.UPC_A,
+    ZXing.BarcodeFormat.UPC_E,
+    ZXing.BarcodeFormat.CODE_128
+  ]);
+  hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+  const reader = new ZXing.MultiFormatReader();
+  reader.setHints(hints);
+  const res = reader.decode(bitmap);
+  return res ? res.getText() : null;
+}
 
 function stopEanCamera() {
   _eanScanActive = false;
@@ -1999,6 +2046,57 @@ function closeEanModal() {
   closeSheet('eanScanModal');
 }
 
+async function onEanDetected(id, digits) {
+  if (!_eanScanActive && !id) return;
+  stopEanCamera();
+  if (navigator.vibrate) navigator.vibrate(80);
+  document.getElementById('eanManualInput').value = digits;
+  await saveEanValue(id, digits);
+}
+
+async function handleEanPhotoFile(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = '';
+  if (!file || !_eanTargetId) return;
+  const statusEl = document.getElementById('eanScanStatus');
+  statusEl.textContent = 'Analisi foto in corso...';
+  statusEl.style.display = 'block';
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = URL.createObjectURL(file);
+    });
+    const maxW = 1280;
+    const scale = img.width > maxW ? (maxW / img.width) : 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    URL.revokeObjectURL(img.src);
+
+    let raw = null;
+    if ('BarcodeDetector' in window) {
+      const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+      const codes = await detector.detect(canvas);
+      if (codes && codes.length) raw = codes[0].rawValue;
+    } else {
+      const ZXing = await ensureZxingLoaded();
+      raw = decodeCanvasWithZxing(ZXing, canvas);
+    }
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (digits.length === 12 || digits.length === 13) {
+      statusEl.style.display = 'none';
+      await onEanDetected(_eanTargetId, digits);
+    } else {
+      statusEl.textContent = 'Nessun EAN valido rilevato nella foto: riprova più vicino o inserisci a mano.';
+    }
+  } catch (e) {
+    statusEl.textContent = 'Codice non leggibile dalla foto: riprova con più luce o digita l\'EAN.';
+  }
+}
+
 async function openEanScanner(id) {
   const p = PRODUCTS.find(x => x.id === id);
   if (!p) return;
@@ -2011,11 +2109,24 @@ async function openEanScanner(id) {
   statusEl.style.display = 'none';
   openSheet('eanScanModal');
 
-  if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    statusEl.textContent = 'Scanner live non supportato su questo browser: inserisci l\'EAN manualmente.';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    statusEl.textContent = 'Fotocamera live non disponibile (richiede HTTPS): usa "Scatta foto" o inserisci a mano.';
     statusEl.style.display = 'block';
-    setTimeout(() => document.getElementById('eanManualInput').focus(), 80);
     return;
+  }
+
+  const hasNative = ('BarcodeDetector' in window);
+  let ZXing = null;
+  if (!hasNative) {
+    statusEl.textContent = 'Caricamento scanner Firefox/Safari...';
+    statusEl.style.display = 'block';
+    try {
+      ZXing = await ensureZxingLoaded();
+      statusEl.style.display = 'none';
+    } catch (e) {
+      statusEl.textContent = 'Scanner live offline non disponibile su Firefox/Safari: usa "Scatta foto" o digita l\'EAN.';
+      return;
+    }
   }
 
   try {
@@ -2029,30 +2140,51 @@ async function openEanScanner(id) {
     camBox.style.display = 'block';
     _eanScanActive = true;
 
-    const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
-    const scanLoop = async () => {
-      if (!_eanScanActive) return;
-      try {
-        if (video.readyState >= 2) {
-          const codes = await detector.detect(video);
-          for (const c of codes) {
-            const digits = String(c.rawValue || '').replace(/\D/g, '');
+    if (hasNative) {
+      const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+      const scanLoop = async () => {
+        if (!_eanScanActive) return;
+        try {
+          if (video.readyState >= 2) {
+            const codes = await detector.detect(video);
+            for (const c of codes) {
+              const digits = String(c.rawValue || '').replace(/\D/g, '');
+              if (digits.length === 12 || digits.length === 13) {
+                await onEanDetected(id, digits);
+                return;
+              }
+            }
+          }
+        } catch (e) {}
+        if (_eanScanActive) requestAnimationFrame(scanLoop);
+      };
+      requestAnimationFrame(scanLoop);
+    } else {
+      const canvas = document.createElement('canvas');
+      const zxingLoop = async () => {
+        if (!_eanScanActive) return;
+        try {
+          if (video.readyState >= 2 && video.videoWidth > 0) {
+            const targetW = Math.min(800, video.videoWidth);
+            const scale = targetW / video.videoWidth;
+            canvas.width = targetW;
+            canvas.height = Math.round(video.videoHeight * scale);
+            canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+            const raw = decodeCanvasWithZxing(ZXing, canvas);
+            const digits = String(raw || '').replace(/\D/g, '');
             if (digits.length === 12 || digits.length === 13) {
-              if (navigator.vibrate) navigator.vibrate(80);
-              document.getElementById('eanManualInput').value = digits;
-              await saveEanValue(id, digits);
+              await onEanDetected(id, digits);
               return;
             }
           }
-        }
-      } catch (e) {}
-      if (_eanScanActive) requestAnimationFrame(scanLoop);
-    };
-    requestAnimationFrame(scanLoop);
+        } catch (e) {}
+        if (_eanScanActive) setTimeout(zxingLoop, 220);
+      };
+      setTimeout(zxingLoop, 250);
+    }
   } catch (err) {
-    statusEl.textContent = 'Permesso fotocamera non concesso: digita o incolla l\'EAN qui sotto.';
+    statusEl.textContent = 'Permesso fotocamera negato: usa "Scatta foto" oppure digita l\'EAN qui sotto.';
     statusEl.style.display = 'block';
-    setTimeout(() => document.getElementById('eanManualInput').focus(), 80);
   }
 }
 
@@ -2732,7 +2864,7 @@ async def pwa_manifest(request: Request):
 
 
 async def pwa_sw(request: Request):
-    js = """const CACHE = 'droid-wms-v330';
+    js = """const CACHE = 'droid-wms-v331';
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/manifest.json', '/icon.svg'])).catch(() => {}));
