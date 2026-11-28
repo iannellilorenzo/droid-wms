@@ -2362,7 +2362,7 @@ async def api_import_csv(request: Request):
                     conn.execute(
                         """INSERT INTO prodotti (codice_mw, ean, titolo, specifiche, giacenza, giacenza_base, esposto)
                            VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                        (codice_mw, ean, titolo, json.dumps(specs, ensure_ascii=False), giacenza, giacenza, esposto),
+                        (codice_mw, ean, titolo, json.dumps(specs, ensure_ascii=False), giacenza, giacenza, esposto_new),
                     )
                     inseriti += 1
 
