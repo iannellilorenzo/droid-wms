@@ -467,7 +467,7 @@ def render_login(error: str = ""):
   .remember input {{ width:18px; height:18px; accent-color:#e11d48; cursor:pointer; }}
   button {{ width:100%; padding:14px; font-size:16px; font-weight:600; border:none; border-radius:10px; background:#e11d48; color:#fff; cursor:pointer; }}
   .err {{ color:#fb7185; font-size:14px; margin-top:12px; text-align:center; }}
-  .badge.target { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); font-weight: 700; letter-spacing: .2px; }
+  .badge.target { background: rgba(16, 185, 129, 0.18) !important; color: #34d399 !important; border: 1px solid rgba(16, 185, 129, 0.5) !important; font-weight: 700; letter-spacing: .2px; }
 </style>
 </head>
 <body>
@@ -492,7 +492,7 @@ HTML_SPA = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>droid-wms v3.3.3</title>
+<title>droid-wms v3.3.5</title>
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1612,7 +1612,7 @@ function renderCard(p) {
       ${deltaBadge}
       ${p.codice_mw ? `<span class="badge mw-copy" data-action="copy-mw" data-mw="${esc(p.codice_mw)}" title="Tocca per copiare">MW: ${esc(p.codice_mw)}</span>` : ''}
       ${p.ean ? `<span class="badge mw-copy" data-action="scan-ean" title="Tocca per modificare o scansionare EAN">EAN: ${esc(p.ean)}</span>` : `<button type="button" class="badge" data-action="scan-ean" style="background:rgba(56,189,248,0.14);color:var(--blue);border:1px solid rgba(56,189,248,0.45);cursor:pointer;">📷 +EAN</button>`}
-          ${(() => { const tf = getTargetFlags(p); let b = ""; if (tf.lenovo) b += '<span class="badge target">TARGET LENOVO</span>'; if (tf.hp) b += '<span class="badge target">TARGET HP</span>'; if (tf.intel) b += '<span class="badge target">TARGET INTEL 3ª</span>'; return b; })()}
+          ${(() => { const tf = getTargetFlags(p); let b = ""; if (tf.lenovo) b += '<span class="badge target" style="background:rgba(16,185,129,0.22);color:#34d399;border:1px solid rgba(16,185,129,0.6);font-weight:700;">TARGET LENOVO</span>'; if (tf.hp) b += '<span class="badge target" style="background:rgba(16,185,129,0.22);color:#34d399;border:1px solid rgba(16,185,129,0.6);font-weight:700;">TARGET HP</span>'; if (tf.intel) b += '<span class="badge target" style="background:rgba(16,185,129,0.22);color:#34d399;border:1px solid rgba(16,185,129,0.6);font-weight:700;">TARGET INTEL 3ª</span>'; return b; })()}
       ${p.meta.ram ? `<span class="badge">${esc(p.meta.ram)}GB</span>` : ''}
       ${p.meta.ssd ? `<span class="badge">${esc(p.meta.ssd)}GB</span>` : ''}
       ${p.meta.gpu_tipo === 'Dedicata' ? `<span class="badge" style="color:#c084fc;">GPU Ded.</span>` : ''}
@@ -2493,7 +2493,7 @@ async function installPwaApp() {
 updateInstallBtnState();
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.register('/sw.js').then(reg => { reg.update(); }).catch(() => {});
 }
 
 loadProducts();
@@ -2864,7 +2864,7 @@ async def pwa_manifest(request: Request):
 
 
 async def pwa_sw(request: Request):
-    js = """const CACHE = 'droid-wms-v333';
+    js = """const CACHE = 'droid-wms-v335';
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/manifest.json', '/icon.svg'])).catch(() => {}));
