@@ -491,7 +491,7 @@ HTML_SPA = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>droid-wms v3.2.0</title>
+<title>droid-wms v3.3.0</title>
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -898,6 +898,7 @@ HTML_SPA = r"""<!doctype html>
           <option value="">Tutti</option>
           <option value="all_target">Tutti Target</option>
           <option value="lenovo">Target Lenovo</option>
+          <option value="hp">Target HP</option>
           <option value="intel">Target Intel 3ª</option>
         </select>
       </div>
@@ -1009,7 +1010,7 @@ HTML_SPA = r"""<!doctype html>
           <input type="text" id="pMw" inputmode="numeric" pattern="[0-9]{6}" placeholder="es. 593522" oninput="this.value=this.value.replace(/\D/g,'')">
         </div>
         <div>
-          <label class="lbl">EAN (13 cifre)</label>
+          <label class="lbl">EAN (facoltativo)</label>
           <input type="text" id="pEan" inputmode="numeric" pattern="[0-9]{12,13}" placeholder="es. 0199276800732" oninput="this.value=this.value.replace(/\D/g,'')">
         </div>
       </div>
@@ -1089,6 +1090,32 @@ HTML_SPA = r"""<!doctype html>
       <label class="lbl">Inserisci PIN di sicurezza</label>
       <input type="password" id="closeDayPin" inputmode="numeric" pattern="[0-9]*" placeholder="••••" required style="font-size:18px;letter-spacing:4px;text-align:center;margin-bottom:12px;">
       <button type="submit" id="closeDayBtn" style="width:100%;">Conferma & Chiudi giornata</button>
+    </form>
+  </div>
+</div>
+
+<!-- SHEET 5: SCANNER / MODIFICA EAN DA CARTELLINO MW -->
+<div id="eanScanModal" class="sheet-backdrop" onclick="if(event.target===this)closeEanModal()">
+  <div class="sheet-box" style="max-width:420px;">
+    <div class="sheet-hdr">
+      <strong style="font-size:16px;">Codice a barre EAN</strong>
+      <button type="button" onclick="closeEanModal()" style="background:transparent;color:var(--muted);padding:4px 8px;">✕</button>
+    </div>
+    <div id="eanProductLabel" style="font-size:12.5px;color:var(--muted);margin-bottom:10px;line-height:1.3;"></div>
+
+    <div id="eanCameraBox" style="position:relative;width:100%;height:190px;background:#09090b;border:1px solid var(--border);border-radius:12px;overflow:hidden;margin-bottom:10px;display:none;">
+      <video id="eanVideo" playsinline autoplay muted style="width:100%;height:100%;object-fit:cover;"></video>
+      <div style="position:absolute;inset:28% 12%;border:2px solid var(--blue);border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,0.45);pointer-events:none;"></div>
+      <div style="position:absolute;bottom:8px;left:0;right:0;text-align:center;font-size:11.5px;color:#e4e4e7;text-shadow:0 1px 3px #000;">Inquadra il codice a barre del cartellino MW</div>
+    </div>
+    <div id="eanScanStatus" style="font-size:12px;color:var(--amber);margin-bottom:8px;display:none;"></div>
+
+    <form onsubmit="submitManualEan(event)">
+      <label class="lbl">Codice EAN (12 o 13 cifre)</label>
+      <div class="row" style="gap:8px;margin-bottom:10px;">
+        <input type="text" id="eanManualInput" inputmode="numeric" pattern="[0-9]{12,13}" placeholder="es. 0199276800732" oninput="this.value=this.value.replace(/\D/g,'')">
+        <button type="submit" style="white-space:nowrap;">Salva EAN</button>
+      </div>
     </form>
   </div>
 </div>
@@ -1579,7 +1606,7 @@ function renderCard(p) {
     <div class="badges-row">
       ${deltaBadge}
       ${p.codice_mw ? `<span class="badge mw-copy" data-action="copy-mw" data-mw="${esc(p.codice_mw)}" title="Tocca per copiare">MW: ${esc(p.codice_mw)}</span>` : ''}
-      ${p.ean ? `<span class="badge">EAN: ${esc(p.ean)}</span>` : ''}
+      ${p.ean ? `<span class="badge mw-copy" data-action="scan-ean" title="Tocca per modificare o scansionare EAN">EAN: ${esc(p.ean)}</span>` : `<button type="button" class="badge" data-action="scan-ean" style="background:rgba(56,189,248,0.14);color:var(--blue);border:1px solid rgba(56,189,248,0.45);cursor:pointer;">📷 +EAN</button>`}
       ${p.meta.ram ? `<span class="badge">${esc(p.meta.ram)}GB</span>` : ''}
       ${p.meta.ssd ? `<span class="badge">${esc(p.meta.ssd)}GB</span>` : ''}
       ${p.meta.gpu_tipo === 'Dedicata' ? `<span class="badge" style="color:#c084fc;">GPU Ded.</span>` : ''}
@@ -1667,8 +1694,11 @@ function updateSingleCard(id) {
   }
 }
 
-// Lista tablet Lenovo Target (da compilare con codici PIM/modelli dalla foto)
-const TARGET_LENOVO_TABLETS = [];
+const TARGET_LENOVO_TABLETS = [
+  '418737', '198155121869', 'zaeg0015it', 'tb520fu',
+  '416146', '198153749089', 'zae40020se', 'tb373fu',
+  '548160', '198158756044', 'zag60259se', 'tb710fu'
+];
 
 function getTargetFlags(p) {
   const brand = (p.meta.marchio || '').toUpperCase();
@@ -1684,7 +1714,7 @@ function getTargetFlags(p) {
       const isSlim5 = /(?:ideapad\s*slim\s*5|ip\s*slim\s*5|ipslim5\w*|ip5[a-z0-9]*|slim\s*5)\b/i.test(fullText);
       const isGaming = /\b(?:loq|loqess\w*|legion)\b/i.test(fullText);
       isLenovoTarget = isYoga || isSlim5 || isGaming;
-    } else if (cat === 'Tablet' && TARGET_LENOVO_TABLETS.length > 0) {
+    } else if (cat === 'Tablet') {
       const mw = String(p.codice_mw || '').trim();
       const ean = String(p.ean || '').trim();
       isLenovoTarget = TARGET_LENOVO_TABLETS.some(t => {
@@ -1694,6 +1724,11 @@ function getTargetFlags(p) {
     }
   }
 
+  let isHpTarget = false;
+  if (brand === 'HP') {
+    isHpTarget = /\bomni\s*book\b/i.test(fullText);
+  }
+
   let isIntelTarget = false;
   if (p.meta.cpu_brand === 'Intel' || /\bintel\b/i.test(fullText)) {
     const hasSeries3Code = /\b(?:u|c|ultra|core)\s*[3579]\s*-?\s*3\d{2}[a-z0-9]*\b/i.test(fullText);
@@ -1701,7 +1736,7 @@ function getTargetFlags(p) {
     isIntelTarget = hasSeries3Code || hasSeries3Text;
   }
 
-  return { lenovo: isLenovoTarget, intel: isIntelTarget };
+  return { lenovo: isLenovoTarget, hp: isHpTarget, intel: isIntelTarget };
 }
 
 function matchesQuickFilter(p, quick) {
@@ -1732,8 +1767,9 @@ function renderList() {
     if (!matchesQuickFilter(p, quick)) continue;
     if (fTarget) {
       const tf = getTargetFlags(p);
-      if (fTarget === 'all_target' && !tf.lenovo && !tf.intel) continue;
+      if (fTarget === 'all_target' && !tf.lenovo && !tf.hp && !tf.intel) continue;
       if (fTarget === 'lenovo' && !tf.lenovo) continue;
+      if (fTarget === 'hp' && !tf.hp) continue;
       if (fTarget === 'intel' && !tf.intel) continue;
     }
     if (fBrand && p.meta.marchio !== fBrand) continue;
@@ -1790,6 +1826,7 @@ document.getElementById('productList').addEventListener('click', async (e) => {
     case 'qty-inc':   updateQty(id, 1); break;
     case 'esposto':   toggleEsposto(id); break;
     case 'price':     editPrice(id); break;
+    case 'scan-ean':  openEanScanner(id); break;
     case 'note-toggle': {
       const box = document.getElementById(`note-box-${id}`);
       if (!box) break;
@@ -1941,6 +1978,108 @@ function openReportModal() {
 
   openSheet('reportModal');
   selectReportFilter(REPORT_FILTER);
+}
+
+let _eanTargetId = null;
+let _eanStream = null;
+let _eanScanActive = false;
+
+function stopEanCamera() {
+  _eanScanActive = false;
+  if (_eanStream) {
+    _eanStream.getTracks().forEach(t => t.stop());
+    _eanStream = null;
+  }
+  const video = document.getElementById('eanVideo');
+  if (video) video.srcObject = null;
+}
+
+function closeEanModal() {
+  stopEanCamera();
+  closeSheet('eanScanModal');
+}
+
+async function openEanScanner(id) {
+  const p = PRODUCTS.find(x => x.id === id);
+  if (!p) return;
+  _eanTargetId = id;
+  document.getElementById('eanProductLabel').textContent = p.titolo;
+  document.getElementById('eanManualInput').value = p.ean || '';
+  const camBox = document.getElementById('eanCameraBox');
+  const statusEl = document.getElementById('eanScanStatus');
+  camBox.style.display = 'none';
+  statusEl.style.display = 'none';
+  openSheet('eanScanModal');
+
+  if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    statusEl.textContent = 'Scanner live non supportato su questo browser: inserisci l\'EAN manualmente.';
+    statusEl.style.display = 'block';
+    setTimeout(() => document.getElementById('eanManualInput').focus(), 80);
+    return;
+  }
+
+  try {
+    _eanStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false
+    });
+    const video = document.getElementById('eanVideo');
+    video.srcObject = _eanStream;
+    await video.play();
+    camBox.style.display = 'block';
+    _eanScanActive = true;
+
+    const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+    const scanLoop = async () => {
+      if (!_eanScanActive) return;
+      try {
+        if (video.readyState >= 2) {
+          const codes = await detector.detect(video);
+          for (const c of codes) {
+            const digits = String(c.rawValue || '').replace(/\D/g, '');
+            if (digits.length === 12 || digits.length === 13) {
+              if (navigator.vibrate) navigator.vibrate(80);
+              document.getElementById('eanManualInput').value = digits;
+              await saveEanValue(id, digits);
+              return;
+            }
+          }
+        }
+      } catch (e) {}
+      if (_eanScanActive) requestAnimationFrame(scanLoop);
+    };
+    requestAnimationFrame(scanLoop);
+  } catch (err) {
+    statusEl.textContent = 'Permesso fotocamera non concesso: digita o incolla l\'EAN qui sotto.';
+    statusEl.style.display = 'block';
+    setTimeout(() => document.getElementById('eanManualInput').focus(), 80);
+  }
+}
+
+async function submitManualEan(e) {
+  e.preventDefault();
+  if (!_eanTargetId) return;
+  const val = document.getElementById('eanManualInput').value.trim();
+  await saveEanValue(_eanTargetId, val);
+}
+
+async function saveEanValue(id, rawEan) {
+  const { ok, data } = await apiFetch(`/api/ean/${id}`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ ean: rawEan })
+  });
+  if (!ok) {
+    showToast(data.error || 'Errore salvataggio EAN');
+    return;
+  }
+  if (data && data.id) {
+    const idx = PRODUCTS.findIndex(x => x.id === id);
+    if (idx !== -1) PRODUCTS[idx] = prepareSearchIndex(data);
+    updateSingleCard(id);
+  }
+  closeEanModal();
+  showToast(`EAN ${data.ean || rawEan} salvato!`);
 }
 
 async function updateQty(id, delta) {
@@ -2461,6 +2600,27 @@ async def api_note(request: Request):
     return JSONResponse(serialize_product(row))
 
 
+async def api_update_ean(request: Request):
+    pid = int(request.path_params["pid"])
+    data = await request.json()
+    ean = normalize_ean(data.get("ean"))
+    if not ean or len(ean) not in (12, 13):
+        return JSONResponse({"error": "Inserisci un codice EAN valido (12 o 13 cifre)"}, status_code=400)
+
+    try:
+        with DB_LOCK, closing(get_db()) as conn, conn:
+            conn.execute(
+                "UPDATE prodotti SET ean = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (ean, pid),
+            )
+            row = conn.execute(f"SELECT {SELECT_PRODUCT_COLS} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+            if not row:
+                return JSONResponse({"error": "Prodotto non trovato"}, status_code=404)
+        return JSONResponse(serialize_product(row))
+    except sqlite3.IntegrityError:
+        return JSONResponse({"error": "Questo codice EAN è già assegnato a un altro prodotto"}, status_code=409)
+
+
 async def api_update_price(request: Request):
     pid = int(request.path_params["pid"])
     data = await request.json()
@@ -2572,7 +2732,7 @@ async def pwa_manifest(request: Request):
 
 
 async def pwa_sw(request: Request):
-    js = """const CACHE = 'droid-wms-v320';
+    js = """const CACHE = 'droid-wms-v330';
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/manifest.json', '/icon.svg'])).catch(() => {}));
@@ -2618,6 +2778,7 @@ routes = [
     Route("/api/qty/{pid:int}", api_qty, methods=["POST"]),
     Route("/api/esposto/{pid:int}", api_esposto, methods=["POST"]),
     Route("/api/note/{pid:int}", api_note, methods=["POST"]),
+    Route("/api/ean/{pid:int}", api_update_ean, methods=["POST"]),
     Route("/api/price/{pid:int}", api_update_price, methods=["POST"]),
     Route("/api/enrich/{pid:int}", api_enrich, methods=["POST"]),
     Route("/api/delete/{pid:int}", api_delete, methods=["POST"]),
