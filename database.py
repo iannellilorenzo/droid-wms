@@ -78,11 +78,11 @@ class Database:
                     """
                 )
                 cols = {row["name"] for row in conn.execute("PRAGMA table_info(prodotti)").fetchall()}
-                if "prezzo_eur" in cols and "prezzo" not in cols:
-                    self._price_col = "prezzo_eur"
-                elif "prezzo" not in cols:
+                if "prezzo" not in cols:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN prezzo REAL")
-                    self._price_col = "prezzo"
+                if "prezzo_eur" in cols:
+                    conn.execute("UPDATE prodotti SET prezzo = prezzo_eur WHERE (prezzo IS NULL OR prezzo <= 0) AND prezzo_eur IS NOT NULL AND prezzo_eur > 0")
+                self._price_col = "prezzo"
 
                 if "giacenza_base" not in cols:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN giacenza_base INTEGER NOT NULL DEFAULT 0")
