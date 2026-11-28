@@ -467,7 +467,7 @@ def render_login(error: str = ""):
   .remember input {{ width:18px; height:18px; accent-color:#e11d48; cursor:pointer; }}
   button {{ width:100%; padding:14px; font-size:16px; font-weight:600; border:none; border-radius:10px; background:#e11d48; color:#fff; cursor:pointer; }}
   .err {{ color:#fb7185; font-size:14px; margin-top:12px; text-align:center; }}
-  .badge.target { background: rgba(245, 158, 11, 0.14); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.42); font-weight: 700; letter-spacing: .2px; }
+  .badge.target { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); font-weight: 700; letter-spacing: .2px; }
 </style>
 </head>
 <body>
@@ -492,7 +492,7 @@ HTML_SPA = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>droid-wms v3.3.2</title>
+<title>droid-wms v3.3.3</title>
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -2864,7 +2864,7 @@ async def pwa_manifest(request: Request):
 
 
 async def pwa_sw(request: Request):
-    js = """const CACHE = 'droid-wms-v332';
+    js = """const CACHE = 'droid-wms-v333';
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/manifest.json', '/icon.svg'])).catch(() => {}));
