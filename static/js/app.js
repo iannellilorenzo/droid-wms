@@ -10,7 +10,8 @@ const TARGET_LABELS = {
 const state = {
   products: [],
   expandedIds: new Set(),
-  eanProductId: null,
+  activeProductId: null,
+  lastMovementId: null,
   filters: {
     search: '',
     sort: 'esposto',
@@ -27,23 +28,36 @@ const state = {
 const el = {
   list: document.getElementById('productList'),
   stats: document.getElementById('statsText'),
+  searchInput: document.getElementById('searchInput'),
   filterDrawer: document.getElementById('filterDrawer'),
   filterToggleBtn: document.getElementById('filterToggleBtn'),
   menuDropdown: document.getElementById('menuDropdown'),
   toast: document.getElementById('toast'),
+  toastText: document.getElementById('toastText'),
+  toastUndoBtn: document.getElementById('toastUndoBtn'),
   eanProductLabel: document.getElementById('eanProductLabel'),
   eanCameraBox: document.getElementById('eanCameraBox'),
   eanScanStatus: document.getElementById('eanScanStatus'),
   eanManualInput: document.getElementById('eanManualInput'),
+  priceProductLabel: document.getElementById('priceProductLabel'),
+  priceInput: document.getElementById('priceInput'),
+  deleteProductLabel: document.getElementById('deleteProductLabel'),
   backupList: document.getElementById('backupList'),
+  movementsList: document.getElementById('movementsList'),
 };
 
 let toastTimer = null;
-function showToast(message) {
-  el.toast.textContent = message;
+function showToast(message, { undoMovementId = null } = {}) {
+  el.toastText.textContent = message;
+  state.lastMovementId = undoMovementId;
+  el.toastUndoBtn.classList.toggle('hidden', !undoMovementId);
   el.toast.classList.add('toast--visible');
+
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.toast.classList.remove('toast--visible'), 2600);
+  toastTimer = setTimeout(() => {
+    el.toast.classList.remove('toast--visible');
+    state.lastMovementId = null;
+  }, undoMovementId ? 4200 : 2500);
 }
 
 function escapeHtml(value) {
@@ -73,19 +87,21 @@ const scanner = new BarcodeScanner({
   },
   onDetected: async (ean) => {
     el.eanManualInput.value = ean;
-    if (state.eanProductId) {
-      await saveProductEan(state.eanProductId, ean);
+    if (state.activeProductId) {
+      await saveProductEan(state.activeProductId, ean);
     }
   },
 });
 
-function openSheet(id) {
-  document.getElementById(id).classList.remove('hidden');
+function openDialog(id) {
+  const dlg = document.getElementById(id);
+  if (dlg && !dlg.open) dlg.showModal();
 }
 
-function closeSheet(id) {
+function closeDialog(id) {
   if (id === 'eanScanModal') scanner.stop();
-  document.getElementById(id).classList.add('hidden');
+  const dlg = document.getElementById(id);
+  if (dlg && dlg.open) dlg.close();
 }
 
 function populateDynamicFilters() {
@@ -104,7 +120,6 @@ function getFilteredProducts() {
 
   const filtered = state.products.filter((p) => {
     if (terms.length && !terms.every((t) => p._search.includes(t))) return false;
-
     if (f.quick === 'esposti' && !p.esposto) return false;
     if (f.quick === 'non_esposti' && p.esposto) return false;
     if (f.quick === 'changed' && p.delta_oggi === 0) return false;
@@ -227,20 +242,10 @@ function renderCardHtml(p) {
   `;
 }
 
-function renderList() {
-  const items = getFilteredProducts();
+function updateStatsSummary(items = getFilteredProducts()) {
   const totalPcs = items.reduce((acc, p) => acc + p.giacenza, 0);
   const espostiCount = items.filter((p) => p.esposto).length;
-
   el.stats.textContent = `${items.length} modelli • ${totalPcs} pz totali • ${espostiCount} esposti`;
-  updateFilterBadge();
-
-  if (items.length === 0) {
-    el.list.innerHTML = '<div class="card text-muted text-sm">Nessun prodotto corrisponde ai filtri attivi.</div>';
-    return;
-  }
-
-  el.list.innerHTML = items.map(renderCardHtml).join('');
 }
 
 function updateFilterBadge() {
@@ -252,20 +257,43 @@ function updateFilterBadge() {
     state.filters.gpuOnly,
     state.filters.maxPrice,
   ].filter(Boolean).length;
-
   el.filterToggleBtn.textContent = activeCount > 0 ? `Filtri (${activeCount})` : 'Filtri';
 }
 
-function upsertLocalProduct(updated) {
+function renderList() {
+  const items = getFilteredProducts();
+  updateStatsSummary(items);
+  updateFilterBadge();
+
+  if (items.length === 0) {
+    el.list.innerHTML = '<div class="card text-muted text-sm">Nessun prodotto corrisponde ai filtri attivi.</div>';
+    return;
+  }
+  el.list.innerHTML = items.map(renderCardHtml).join('');
+}
+
+// Surgical DOM patch: aggiorna solo la card modificata senza ricostruire la lista né alterare lo scroll
+function patchSingleProduct(updated) {
   const indexed = indexProduct(updated);
   const idx = state.products.findIndex((p) => p.id === indexed.id);
-  if (idx >= 0) {
-    state.products[idx] = indexed;
-  } else {
+  if (idx === -1) {
     state.products.unshift(indexed);
+    populateDynamicFilters();
+    renderList();
+    return;
   }
-  populateDynamicFilters();
-  renderList();
+
+  state.products[idx] = indexed;
+  const existingNode = el.list.querySelector(`article.card[data-id="${indexed.id}"]`);
+  if (!existingNode) {
+    renderList();
+    return;
+  }
+
+  const tpl = document.createElement('template');
+  tpl.innerHTML = renderCardHtml(indexed).trim();
+  existingNode.replaceWith(tpl.content.firstElementChild);
+  updateStatsSummary();
 }
 
 async function loadProducts() {
@@ -282,8 +310,8 @@ async function saveProductEan(id, ean) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ean }),
     });
-    upsertLocalProduct(updated);
-    closeSheet('eanScanModal');
+    patchSingleProduct(updated);
+    closeDialog('eanScanModal');
     showToast(`EAN ${updated.ean} salvato!`);
   } catch (err) {
     showToast(err.message);
@@ -294,88 +322,142 @@ async function openEanModal(id) {
   const product = state.products.find((p) => p.id === id);
   if (!product) return;
 
-  state.eanProductId = id;
+  state.activeProductId = id;
   el.eanProductLabel.textContent = product.titolo;
   el.eanManualInput.value = product.ean || '';
   el.eanCameraBox.classList.add('hidden');
   el.eanScanStatus.classList.add('hidden');
-  openSheet('eanScanModal');
+  openDialog('eanScanModal');
 
   const started = await scanner.startLive();
   el.eanCameraBox.classList.toggle('hidden', !started);
+}
+
+async function handleOptimisticQty(product, delta) {
+  if (delta < 0 && product.giacenza <= 0) return;
+
+  const snapshot = { ...product };
+  const optimistic = indexProduct({
+    ...product,
+    giacenza: Math.max(0, product.giacenza + delta),
+    delta_oggi: product.delta_oggi + delta,
+  });
+  patchSingleProduct(optimistic);
+
+  try {
+    const confirmed = await apiRequest(`/api/qty/${product.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delta }),
+    });
+    patchSingleProduct(confirmed);
+    if (confirmed.movement_id) {
+      const sign = delta > 0 ? '+1' : '-1';
+      showToast(`Giacenza ${sign} (${confirmed.giacenza} pz)`, { undoMovementId: confirmed.movement_id });
+    }
+  } catch (err) {
+    patchSingleProduct(snapshot);
+    showToast(err.message);
+  }
+}
+
+async function handleOptimisticEsposto(product) {
+  const snapshot = { ...product };
+  const nextState = !product.esposto;
+  patchSingleProduct(indexProduct({ ...product, esposto: nextState }));
+
+  try {
+    const confirmed = await apiRequest(`/api/esposto/${product.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ esposto: nextState }),
+    });
+    patchSingleProduct(confirmed);
+  } catch (err) {
+    patchSingleProduct(snapshot);
+    showToast(err.message);
+  }
 }
 
 async function handleCardAction(action, id) {
   const product = state.products.find((p) => p.id === id);
   if (!product) return;
 
-  try {
-    switch (action) {
-      case 'inc':
-      case 'dec': {
-        const delta = action === 'inc' ? 1 : -1;
-        const updated = await apiRequest(`/api/qty/${id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ delta }),
-        });
-        upsertLocalProduct(updated);
-        break;
+  switch (action) {
+    case 'inc':
+      await handleOptimisticQty(product, 1);
+      break;
+    case 'dec':
+      await handleOptimisticQty(product, -1);
+      break;
+    case 'toggle-esposto':
+      await handleOptimisticEsposto(product);
+      break;
+    case 'edit-price':
+      state.activeProductId = id;
+      el.priceProductLabel.textContent = product.titolo;
+      el.priceInput.value = product.prezzo !== null ? String(product.prezzo).replace('.', ',') : '';
+      openDialog('editPriceModal');
+      el.priceInput.focus();
+      el.priceInput.select();
+      break;
+    case 'scan-ean':
+      await openEanModal(id);
+      break;
+    case 'copy-pim':
+      if (navigator.clipboard && product.codice_mw) {
+        await navigator.clipboard.writeText(product.codice_mw);
+        showToast(`PIM ${product.codice_mw} copiato`);
       }
-      case 'toggle-esposto': {
-        const updated = await apiRequest(`/api/esposto/${id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ esposto: !product.esposto }),
-        });
-        upsertLocalProduct(updated);
-        break;
+      break;
+    case 'toggle-specs':
+      if (state.expandedIds.has(id)) {
+        state.expandedIds.delete(id);
+      } else {
+        state.expandedIds.add(id);
       }
-      case 'edit-price': {
-        const current = product.prezzo !== null ? String(product.prezzo) : '';
-        const next = window.prompt(`Nuovo prezzo per ${product.titolo} (lascia vuoto per N/A):`, current);
-        if (next === null) return;
-        const updated = await apiRequest(`/api/price/${id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prezzo: next.trim() }),
-        });
-        upsertLocalProduct(updated);
-        showToast('Prezzo aggiornato');
-        break;
-      }
-      case 'scan-ean':
-        await openEanModal(id);
-        break;
-      case 'copy-pim':
-        if (navigator.clipboard && product.codice_mw) {
-          await navigator.clipboard.writeText(product.codice_mw);
-          showToast(`PIM ${product.codice_mw} copiato`);
-        }
-        break;
-      case 'toggle-specs':
-        if (state.expandedIds.has(id)) {
-          state.expandedIds.delete(id);
-        } else {
-          state.expandedIds.add(id);
-        }
-        renderList();
-        break;
-      case 'delete':
-        if (!window.confirm(`Eliminare definitivamente "${product.titolo}"?`)) return;
-        await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
-        state.products = state.products.filter((p) => p.id !== id);
-        renderList();
-        showToast('Prodotto eliminato');
-        break;
-    }
-  } catch (err) {
-    showToast(err.message);
+      patchSingleProduct(product);
+      break;
+    case 'delete':
+      state.activeProductId = id;
+      el.deleteProductLabel.textContent = product.titolo;
+      openDialog('deleteConfirmModal');
+      break;
   }
 }
 
-async function openBackupSheet() {
-  openSheet('backupModal');
+async function openMovementsDialog() {
+  openDialog('movementsModal');
+  el.movementsList.innerHTML = '<div class="text-muted text-sm">Caricamento movimenti...</div>';
+  try {
+    const data = await apiRequest('/api/movements');
+    const list = data.movements || [];
+    if (!list.length) {
+      el.movementsList.innerHTML = '<div class="text-muted text-sm">Nessun movimento registrato oggi.</div>';
+      return;
+    }
+    el.movementsList.innerHTML = list
+      .map((m) => {
+        const cls = m.delta > 0 ? 'text-emerald' : 'text-rose';
+        const sign = m.delta > 0 ? `+${m.delta}` : `${m.delta}`;
+        return `
+          <div class="mov-row">
+            <div>
+              <strong>${escapeHtml(m.titolo_snapshot)}</strong><br>
+              <span class="text-muted">${escapeHtml(m.ora || '')} • ${m.giacenza_prima} → ${m.giacenza_dopo} pz</span>
+            </div>
+            <strong class="${cls}">${sign}</strong>
+          </div>
+        `;
+      })
+      .join('');
+  } catch (err) {
+    el.movementsList.innerHTML = `<div class="text-amber text-sm">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function openBackupDialog() {
+  openDialog('backupModal');
   el.backupList.innerHTML = '<div class="text-muted text-sm">Caricamento backup...</div>';
   try {
     const data = await apiRequest('/api/backups');
@@ -403,7 +485,6 @@ async function openBackupSheet() {
 }
 
 function bindEvents() {
-  // Event delegation sulle card
   el.list.addEventListener('click', (ev) => {
     const actionEl = ev.target.closest('[data-action]');
     if (!actionEl) return;
@@ -412,8 +493,30 @@ function bindEvents() {
     handleCardAction(actionEl.dataset.action, Number(cardEl.dataset.id));
   });
 
-  // Filtri e ricerca
-  document.getElementById('searchInput').addEventListener('input', (ev) => {
+  // Undo movimento dal toast
+  el.toastUndoBtn.addEventListener('click', async () => {
+    const mid = state.lastMovementId;
+    if (!mid) return;
+    el.toast.classList.remove('toast--visible');
+    state.lastMovementId = null;
+    try {
+      const restored = await apiRequest(`/api/undo/${mid}`, { method: 'POST' });
+      patchSingleProduct(restored);
+      showToast('Movimento annullato');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  // Shortcut '/' per ricerca rapida da desktop/tastiera
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === '/' && document.activeElement !== el.searchInput && !document.querySelector('dialog[open]')) {
+      ev.preventDefault();
+      el.searchInput.focus();
+    }
+  });
+
+  el.searchInput.addEventListener('input', (ev) => {
     state.filters.search = ev.target.value;
     renderList();
   });
@@ -449,7 +552,7 @@ function bindEvents() {
       gpuOnly: '',
       maxPrice: '',
     });
-    document.getElementById('searchInput').value = '';
+    el.searchInput.value = '';
     for (const [domId, key] of filterBindings) {
       document.getElementById(domId).value = state.filters[key];
     }
@@ -460,7 +563,6 @@ function bindEvents() {
     el.filterDrawer.classList.toggle('hidden');
   });
 
-  // Menu principale
   const menuBtn = document.getElementById('menuToggleBtn');
   menuBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
@@ -480,16 +582,19 @@ function bindEvents() {
 
     switch (item.dataset.menu) {
       case 'add-product':
-        openSheet('addProductModal');
+        openDialog('addProductModal');
         break;
       case 'import-csv':
-        openSheet('importCsvModal');
+        openDialog('importCsvModal');
+        break;
+      case 'movements':
+        await openMovementsDialog();
         break;
       case 'backups':
-        await openBackupSheet();
+        await openBackupDialog();
         break;
       case 'close-day':
-        openSheet('closeDayModal');
+        openDialog('closeDayModal');
         break;
       case 'logout':
         await apiRequest('/api/logout', { method: 'POST' });
@@ -498,22 +603,25 @@ function bindEvents() {
     }
   });
 
-  // Chiusura modali
-  document.querySelectorAll('[data-close-sheet]').forEach((btn) => {
-    btn.addEventListener('click', () => closeSheet(btn.dataset.closeSheet));
+  // Chiusura <dialog> nativi (pulsante ✕ o click sul backdrop)
+  document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+    btn.addEventListener('click', () => closeDialog(btn.dataset.closeDialog));
   });
 
-  document.querySelectorAll('.sheet-backdrop').forEach((backdrop) => {
-    backdrop.addEventListener('click', (ev) => {
-      if (ev.target === backdrop) closeSheet(backdrop.id);
+  document.querySelectorAll('dialog.sheet-dialog').forEach((dlg) => {
+    dlg.addEventListener('click', (ev) => {
+      if (ev.target === dlg) closeDialog(dlg.id);
+    });
+    dlg.addEventListener('close', () => {
+      if (dlg.id === 'eanScanModal') scanner.stop();
     });
   });
 
-  // Scanner manuale & foto
+  // Form EAN manuale & foto
   document.getElementById('eanManualForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    if (!state.eanProductId) return;
-    await saveProductEan(state.eanProductId, el.eanManualInput.value.trim());
+    if (!state.activeProductId) return;
+    await saveProductEan(state.activeProductId, el.eanManualInput.value.trim());
   });
 
   const photoInput = document.getElementById('eanPhotoInput');
@@ -524,20 +632,68 @@ function bindEvents() {
     if (file) await scanner.decodeImageFile(file);
   });
 
+  // Form modifica prezzo
+  document.getElementById('editPriceForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!state.activeProductId) return;
+    try {
+      const updated = await apiRequest(`/api/price/${state.activeProductId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prezzo: el.priceInput.value.trim() }),
+      });
+      patchSingleProduct(updated);
+      closeDialog('editPriceModal');
+      showToast('Prezzo aggiornato');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById('clearPriceBtn').addEventListener('click', async () => {
+    if (!state.activeProductId) return;
+    try {
+      const updated = await apiRequest(`/api/price/${state.activeProductId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prezzo: '' }),
+      });
+      patchSingleProduct(updated);
+      closeDialog('editPriceModal');
+      showToast('Prezzo impostato su N/A');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  // Conferma eliminazione
+  document.getElementById('confirmDeleteBtn').addEventListener('click', async () => {
+    const id = state.activeProductId;
+    if (!id) return;
+    try {
+      await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
+      state.products = state.products.filter((p) => p.id !== id);
+      closeDialog('deleteConfirmModal');
+      renderList();
+      showToast('Prodotto eliminato');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
   // Nuovo prodotto
   document.getElementById('addProductForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const fd = new FormData(ev.target);
-    const payload = Object.fromEntries(fd.entries());
+    const payload = Object.fromEntries(new FormData(ev.target).entries());
     try {
       const created = await apiRequest('/api/products', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      upsertLocalProduct(created);
+      patchSingleProduct(created);
       ev.target.reset();
-      closeSheet('addProductModal');
+      closeDialog('addProductModal');
       showToast('Prodotto aggiunto');
     } catch (err) {
       showToast(err.message);
@@ -555,7 +711,7 @@ function bindEvents() {
       const res = await apiRequest('/api/import-csv', { method: 'POST', body: fd });
       await loadProducts();
       ev.target.reset();
-      closeSheet('importCsvModal');
+      closeDialog('importCsvModal');
       showToast(`Importati: ${res.inseriti} nuovi, ${res.aggiornati} aggiornati`);
     } catch (err) {
       showToast(err.message);
@@ -573,7 +729,7 @@ function bindEvents() {
         body: JSON.stringify({ pin }),
       });
       ev.target.reset();
-      closeSheet('closeDayModal');
+      closeDialog('closeDayModal');
       await loadProducts();
       showToast('Backup salvato e contatori azzerati!');
     } catch (err) {

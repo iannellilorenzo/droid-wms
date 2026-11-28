@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#09090b">
-  <title>droid-wms v4.0.0</title>
+  <title>droid-wms v5.0.0</title>
   <link rel="manifest" href="/static/manifest.json">
-  <link rel="stylesheet" href="/static/css/app.css?v=4.0.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=5.0.0">
 </head>
 <body>
   <header class="topbar">
@@ -14,7 +14,7 @@
       <div class="topbar__head">
         <div class="brand">
           <span class="brand__title">droid-wms</span>
-          <span class="brand__ver">v4.0.0</span>
+          <span class="brand__ver">v5.0.0</span>
         </div>
 
         <div class="row">
@@ -24,6 +24,7 @@
             <div id="menuDropdown" class="dropdown hidden">
               <button type="button" class="dropdown__item" data-menu="add-product">+ Aggiungi prodotto</button>
               <button type="button" class="dropdown__item" data-menu="import-csv">Importa / Aggiorna CSV MW</button>
+              <button type="button" class="dropdown__item" data-menu="movements">Registro movimenti oggi</button>
               <button type="button" class="dropdown__item" data-menu="backups">Backup database</button>
               <button type="button" class="dropdown__item" data-menu="close-day">Chiudi giornata ora</button>
               <button type="button" class="dropdown__item" data-menu="logout">Esci</button>
@@ -33,7 +34,7 @@
       </div>
 
       <div class="mb-8">
-        <input type="search" id="searchInput" class="input" placeholder="Cerca modello, PIM, EAN, CPU, GPU...">
+        <input type="search" id="searchInput" class="input" placeholder="Cerca modello, PIM, EAN, CPU, GPU... (premi /)">
       </div>
 
       <div class="grid-3">
@@ -127,12 +128,12 @@
     <section id="productList" class="product-list"></section>
   </main>
 
-  <!-- MODAL: SCANNER EAN -->
-  <div id="eanScanModal" class="sheet-backdrop hidden">
+  <!-- DIALOG: SCANNER EAN -->
+  <dialog id="eanScanModal" class="sheet-dialog">
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Codice a barre EAN</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-sheet="eanScanModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="eanScanModal">✕</button>
       </div>
       <p id="eanProductLabel" class="text-muted text-sm mb-8"></p>
 
@@ -150,23 +151,69 @@
       </div>
 
       <form id="eanManualForm">
-        <label class="field-label" for="eanManualInput">Codice EAN (12 o 13 cifre)</label>
+        <label class="field-label" for="eanManualInput">Codice EAN (12 o 13 cifre valide)</label>
         <div class="row">
           <input type="text" id="eanManualInput" class="input" inputmode="numeric" pattern="[0-9]{12,13}" placeholder="es. 0199276800732" required>
           <button type="submit" class="btn">Salva</button>
         </div>
       </form>
     </div>
-  </div>
+  </dialog>
 
-  <!-- MODAL: NUOVO PRODOTTO -->
-  <div id="addProductModal" class="sheet-backdrop hidden">
+  <!-- DIALOG: MODIFICA PREZZO -->
+  <dialog id="editPriceModal" class="sheet-dialog">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Modifica prezzo</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="editPriceModal">✕</button>
+      </div>
+      <p id="priceProductLabel" class="text-muted text-sm mb-12"></p>
+      <form id="editPriceForm">
+        <div class="mb-12">
+          <label class="field-label" for="priceInput">Prezzo (€)</label>
+          <input type="text" id="priceInput" class="input" inputmode="decimal" placeholder="es. 699,00">
+        </div>
+        <div class="grid-2">
+          <button type="button" id="clearPriceBtn" class="btn btn--secondary">Imposta N/A</button>
+          <button type="submit" class="btn">Salva prezzo</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- DIALOG: CONFERMA ELIMINAZIONE -->
+  <dialog id="deleteConfirmModal" class="sheet-dialog">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Elimina prodotto</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="deleteConfirmModal">✕</button>
+      </div>
+      <p class="text-muted text-sm mb-12">Confermi l'eliminazione definitiva di <strong id="deleteProductLabel"></strong>?</p>
+      <div class="grid-2">
+        <button type="button" class="btn btn--secondary" data-close-dialog="deleteConfirmModal">Annulla</button>
+        <button type="button" id="confirmDeleteBtn" class="btn btn--danger">Elimina</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG: REGISTRO MOVIMENTI OGGI -->
+  <dialog id="movementsModal" class="sheet-dialog">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Movimenti di oggi</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="movementsModal">✕</button>
+      </div>
+      <div id="movementsList"></div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG: NUOVO PRODOTTO -->
+  <dialog id="addProductModal" class="sheet-dialog">
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Nuovo prodotto</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-sheet="addProductModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="addProductModal">✕</button>
       </div>
-
       <form id="addProductForm">
         <div class="mb-8">
           <label class="field-label">Titolo / Modello *</label>
@@ -195,14 +242,14 @@
         <button type="submit" class="btn btn--full">Crea prodotto</button>
       </form>
     </div>
-  </div>
+  </dialog>
 
-  <!-- MODAL: IMPORT CSV -->
-  <div id="importCsvModal" class="sheet-backdrop hidden">
+  <!-- DIALOG: IMPORT CSV -->
+  <dialog id="importCsvModal" class="sheet-dialog">
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Importa CSV MediaWorld</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-sheet="importCsvModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="importCsvModal">✕</button>
       </div>
       <p class="text-muted text-sm mb-12">
         Aggiorna giacenze e specifiche per PIM/EAN mantenendo prezzi e stato esposto sui modelli esistenti.
@@ -214,25 +261,25 @@
         <button type="submit" class="btn btn--full">Carica e aggiorna</button>
       </form>
     </div>
-  </div>
+  </dialog>
 
-  <!-- MODAL: BACKUP -->
-  <div id="backupModal" class="sheet-backdrop hidden">
+  <!-- DIALOG: BACKUP -->
+  <dialog id="backupModal" class="sheet-dialog">
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Backup database</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-sheet="backupModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="backupModal">✕</button>
       </div>
       <div id="backupList"></div>
     </div>
-  </div>
+  </dialog>
 
-  <!-- MODAL: CHIUDI GIORNATA -->
-  <div id="closeDayModal" class="sheet-backdrop hidden">
+  <!-- DIALOG: CHIUDI GIORNATA -->
+  <dialog id="closeDayModal" class="sheet-dialog">
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Chiudi giornata</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-sheet="closeDayModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="closeDayModal">✕</button>
       </div>
       <p class="text-muted text-sm mb-12">
         Crea un backup del database, rimuove i prodotti con giacenza 0 e azzera i contatori giornalieri (+n / -n).
@@ -245,9 +292,13 @@
         <button type="submit" class="btn btn--danger btn--full">Conferma chiusura</button>
       </form>
     </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite">
+    <span id="toastText"></span>
+    <button type="button" id="toastUndoBtn" class="toast__undo hidden">Annulla</button>
   </div>
 
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="/static/js/app.js?v=4.0.0"></script>
+  <script type="module" src="/static/js/app.js?v=5.0.0"></script>
 </body>
 </html>

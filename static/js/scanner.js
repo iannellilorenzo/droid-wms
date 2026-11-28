@@ -1,6 +1,21 @@
 const SUPPORTED_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
 const ZXING_CDN = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
 
+export function isValidGtinChecksum(digits) {
+  if (!/^\d+$/.test(digits) || ![8, 12, 13, 14].includes(digits.length)) {
+    return false;
+  }
+  const body = digits.slice(0, -1);
+  const check = Number(digits.slice(-1));
+  let total = 0;
+  for (let i = body.length - 1, pos = 0; i >= 0; i--, pos++) {
+    const weight = pos % 2 === 0 ? 3 : 1;
+    total += Number(body[i]) * weight;
+  }
+  const expected = (10 - (total % 10)) % 10;
+  return check === expected;
+}
+
 export class BarcodeScanner {
   constructor({ videoEl, onDetected, onStatus }) {
     this.videoEl = videoEl;
@@ -9,6 +24,17 @@ export class BarcodeScanner {
     this.stream = null;
     this.active = false;
     this._zxingPromise = null;
+  }
+
+  static extractValidEan(rawValue) {
+    const digits = String(rawValue || '').replace(/\D/g, '');
+    if (digits.length === 12 && isValidGtinChecksum(digits)) {
+      return `0${digits}`;
+    }
+    if (digits.length === 13 && isValidGtinChecksum(digits)) {
+      return digits;
+    }
+    return null;
   }
 
   async ensureZxing() {
@@ -22,7 +48,7 @@ export class BarcodeScanner {
       script.onload = () => (window.ZXing ? resolve(window.ZXing) : reject(new Error('ZXing non disponibile')));
       script.onerror = () => {
         this._zxingPromise = null;
-        reject(new Error('Impossibile scaricare decoder ZXing'));
+        reject(new Error('Impossibile caricare decoder ZXing'));
       };
       document.head.appendChild(script);
     });
@@ -54,11 +80,6 @@ export class BarcodeScanner {
     reader.setHints(hints);
     const result = reader.decode(bitmap);
     return result ? result.getText() : null;
-  }
-
-  static extractValidEan(rawValue) {
-    const digits = String(rawValue || '').replace(/\D/g, '');
-    return digits.length === 12 || digits.length === 13 ? digits : null;
   }
 
   async startLive() {
@@ -121,9 +142,7 @@ export class BarcodeScanner {
             }
           }
         }
-      } catch {
-        // Ignora frame non decodificabili
-      }
+      } catch {}
       if (this.active) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -150,9 +169,7 @@ export class BarcodeScanner {
             return;
           }
         }
-      } catch {
-        // NotFoundException prevista sui frame senza codice
-      }
+      } catch {}
       if (this.active) setTimeout(step, 220);
     };
     setTimeout(step, 240);
@@ -188,7 +205,7 @@ export class BarcodeScanner {
 
       const ean = BarcodeScanner.extractValidEan(raw);
       if (!ean) {
-        this.onStatus('Nessun codice EAN rilevato nella foto: avvicinati al cartellino o digita il codice.');
+        this.onStatus('Nessun codice EAN valido rilevato nella foto: avvicinati al cartellino o digita il codice.');
         return;
       }
       this.onStatus('');

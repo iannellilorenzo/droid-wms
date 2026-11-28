@@ -5,11 +5,11 @@ import io
 import json
 from dataclasses import dataclass
 
-from database import DB_LOCK, db, parse_specs_json
+from database import DB_LOCK, DomainError, db, parse_specs_json
 from services.catalog import normalize_ean, normalize_pim, parse_price
 
 
-@dataclass
+@dataclass(frozen=True)
 class ImportSummary:
     inseriti: int = 0
     aggiornati: int = 0
@@ -23,10 +23,15 @@ def import_mediaworld_csv(raw_bytes: bytes) -> ImportSummary:
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
 
     if not reader.fieldnames:
-        raise ValueError("File CSV vuoto o intestazione mancante")
+        raise DomainError("File CSV vuoto o intestazione mancante", 400)
 
-    summary = ImportSummary()
-    spec_cols = ("Stato", "Marchio", "Modello", "Sigla completa", "B.O.", "Processore", "RAM", "SSD", "Display", "Scheda video")
+    inseriti = 0
+    aggiornati = 0
+    saltati = 0
+    spec_cols = (
+        "Stato", "Marchio", "Modello", "Sigla completa", "B.O.",
+        "Processore", "RAM", "SSD", "Display", "Scheda video",
+    )
 
     with DB_LOCK, db.connect() as conn:
         with conn:
@@ -44,11 +49,14 @@ def import_mediaworld_csv(raw_bytes: bytes) -> ImportSummary:
                 titolo_parts = [p for p in (marchio, modello, sigla) if p]
                 titolo = " — ".join(dict.fromkeys(titolo_parts)) if titolo_parts else ""
                 if not titolo:
-                    summary.saltati += 1
+                    saltati += 1
                     continue
 
                 try:
-                    giacenza = max(0, int(float((row.get("Giacenza") or row.get("Giac.") or "0").strip().replace(",", "."))))
+                    giacenza = max(
+                        0,
+                        int(float((row.get("Giacenza") or row.get("Giac.") or "0").strip().replace(",", "."))),
+                    )
                 except ValueError:
                     giacenza = 0
 
@@ -91,15 +99,8 @@ def import_mediaworld_csv(raw_bytes: bytes) -> ImportSummary:
                              WHERE id = ?
                             """,
                             (
-                                titolo,
-                                json.dumps(merged_specs, ensure_ascii=False),
-                                prezzo,
-                                giacenza,
-                                giacenza,
-                                esposto_upd,
-                                codice_mw,
-                                ean,
-                                existing["id"],
+                                titolo, json.dumps(merged_specs, ensure_ascii=False), prezzo,
+                                giacenza, giacenza, esposto_upd, codice_mw, ean, existing["id"],
                             ),
                         )
                     else:
@@ -114,17 +115,11 @@ def import_mediaworld_csv(raw_bytes: bytes) -> ImportSummary:
                              WHERE id = ?
                             """,
                             (
-                                titolo,
-                                json.dumps(merged_specs, ensure_ascii=False),
-                                giacenza,
-                                giacenza,
-                                esposto_upd,
-                                codice_mw,
-                                ean,
-                                existing["id"],
+                                titolo, json.dumps(merged_specs, ensure_ascii=False),
+                                giacenza, giacenza, esposto_upd, codice_mw, ean, existing["id"],
                             ),
                         )
-                    summary.aggiornati += 1
+                    aggiornati += 1
                 else:
                     conn.execute(
                         f"""
@@ -132,16 +127,10 @@ def import_mediaworld_csv(raw_bytes: bytes) -> ImportSummary:
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
-                            codice_mw,
-                            ean,
-                            titolo,
-                            json.dumps(specs, ensure_ascii=False),
-                            prezzo,
-                            giacenza,
-                            giacenza,
-                            esposto_new,
+                            codice_mw, ean, titolo, json.dumps(specs, ensure_ascii=False),
+                            prezzo, giacenza, giacenza, esposto_new,
                         ),
                     )
-                    summary.inseriti += 1
+                    inseriti += 1
 
-    return summary
+    return ImportSummary(inseriti=inseriti, aggiornati=aggiornati, saltati=saltati)

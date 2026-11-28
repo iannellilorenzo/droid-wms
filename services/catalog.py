@@ -20,17 +20,33 @@ def normalize_pim(raw: Any) -> str | None:
     digits = re.sub(r"\D", "", str(raw or ""))
     if not digits:
         return None
-    if len(digits) < 6:
-        digits = digits.zfill(6)
-    return digits
+    return digits.zfill(6) if len(digits) < 6 else digits
 
 
-def normalize_ean(raw: Any) -> str | None:
+def is_valid_gtin_checksum(digits: str) -> bool:
+    if not digits.isdigit() or len(digits) not in (8, 12, 13, 14):
+        return False
+    body = digits[:-1]
+    check = int(digits[-1])
+    total = 0
+    for idx, ch in enumerate(reversed(body)):
+        weight = 3 if idx % 2 == 0 else 1
+        total += int(ch) * weight
+    expected = (10 - (total % 10)) % 10
+    return check == expected
+
+
+def normalize_ean(raw: Any, *, enforce_checksum: bool = False) -> str | None:
     digits = re.sub(r"\D", "", str(raw or ""))
     if not digits:
         return None
     if len(digits) == 12:
+        # UPC-A valido: verifica checksum a 12 cifre prima di normalizzare a 13 (GTIN-13)
+        if enforce_checksum and not is_valid_gtin_checksum(digits):
+            return None
         digits = "0" + digits
+    if enforce_checksum and not is_valid_gtin_checksum(digits):
+        return None
     return digits
 
 
@@ -62,12 +78,10 @@ def extract_metadata(titolo: str, specs: dict[str, str], codice_mw: str | None, 
                 brand = candidate
                 break
 
-    # Categoria
     is_tablet = bool(re.search(r"\b(?:tab|ideatab|ipad|galaxy\s*tab|matepad)\b", full_text, re.IGNORECASE))
     is_monitor = bool(re.search(r"\b(?:monwled|monitor|l24-4c)\b", full_text, re.IGNORECASE))
     categoria = "Monitor" if is_monitor else ("Tablet" if is_tablet else "Computer")
 
-    # CPU brand
     cpu_brand = ""
     if RE_AMD_CPU.search(full_text):
         cpu_brand = "AMD"
@@ -76,17 +90,18 @@ def extract_metadata(titolo: str, specs: dict[str, str], codice_mw: str | None, 
     elif re.search(r"\b(?:snapdragon|qualcomm|qx[12]|x2p|mediatek|mtk|mdk|apple\s*m\d)\b", full_text, re.IGNORECASE):
         cpu_brand = "ARM"
 
-    # GPU dedicata
     gpu_match = re.search(r"\b(RTX\s*\d{4}(?:\s*Ti)?|GTX\s*\d{4}|RX\s*\d{4}[A-Z]*)\b", full_text, re.IGNORECASE)
     gpu_dedicata = gpu_match.group(1).upper().replace("  ", " ") if gpu_match else ""
 
-    # Display pollici
     screen = ""
-    scr_match = re.search(r"\b(10[,.]1|11(?:[,.]1)?|12[,.]1|12[,.]7|13(?:[,.]3)?|14|15(?:[,.]6)?|16|17[,.]3|23|24|27)\s*(?:P|\"|''|POLLICI)?\b", full_text, re.IGNORECASE)
+    scr_match = re.search(
+        r"\b(10[,.]1|11(?:[,.]1)?|12[,.]1|12[,.]7|13(?:[,.]3)?|14|15(?:[,.]6)?|16|17[,.]3|23|24|27)\s*(?:P|\"|''|POLLICI)?\b",
+        full_text,
+        re.IGNORECASE,
+    )
     if scr_match:
         screen = scr_match.group(1).replace(",", ".") + '"'
 
-    # RAM & SSD
     ram = ""
     ssd = ""
     combo = re.search(r"\b(4|8|12|16|24|32|64)\s*\+\s*(64|128|256|512|1024|1TB|2TB)\b", full_text, re.IGNORECASE)
@@ -103,7 +118,6 @@ def extract_metadata(titolo: str, specs: dict[str, str], codice_mw: str | None, 
             s_val = ssd_m.group(1).upper()
             ssd = "1 TB" if s_val in ("1024", "1TB") else (s_val if "TB" in s_val else f"{s_val} GB")
 
-    # Target classification
     targets: list[str] = []
     if brand == "LENOVO":
         if categoria == "Computer":
