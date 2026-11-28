@@ -118,7 +118,7 @@ class Database:
     def select_cols(self) -> str:
         return (
             f"id, codice_mw, ean, titolo, specifiche, {self._price_col} AS prezzo, "
-            "giacenza, giacenza_base, esposto, created_at, updated_at"
+            "giacenza, giacenza_base, esposto, updated_at"
         )
 
     @property

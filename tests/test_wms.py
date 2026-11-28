@@ -51,6 +51,22 @@ class TestRepositoryAndLedger(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_legacy_schema_without_created_at(self):
+        import sqlite3
+        legacy_path = Path(self.tmp.name) / "legacy.db"
+        conn = sqlite3.connect(str(legacy_path))
+        conn.execute("CREATE TABLE prodotti (id INTEGER PRIMARY KEY, codice_mw TEXT, ean TEXT, titolo TEXT NOT NULL, prezzo REAL, giacenza INTEGER DEFAULT 0)")
+        conn.execute("INSERT INTO prodotti (codice_mw, titolo, prezzo, giacenza) VALUES ('123456', 'Legacy PC', 499.0, 2)")
+        conn.commit()
+        conn.close()
+
+        migrated_db = Database(legacy_path, Path(self.tmp.name) / "bkp")
+        migrated_db.init_schema()
+        repo = ProductRepository(migrated_db)
+        rows = repo.list_all()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["titolo"], "Legacy PC")
+
     def test_quantity_ledger_and_undo(self):
         created = self.repo.create(
             codice_mw="595191",
