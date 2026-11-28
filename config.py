@@ -16,7 +16,9 @@ def _load_dotenv(path: Path) -> None:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, val = line.split("=", 1)
-        os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+        cleaned = val.strip().strip('"').strip("'")
+        if cleaned:
+            os.environ.setdefault(key.strip(), cleaned)
 
 
 _load_dotenv(BASE_DIR / ".env")
@@ -25,22 +27,20 @@ _load_dotenv(BASE_DIR / ".env")
 @dataclass(frozen=True)
 class Settings:
     app_title: str = "droid-wms"
-    version: str = "5.0.1"
+    version: str = "5.0.2"
     base_dir: Path = BASE_DIR
     static_dir: Path = BASE_DIR / "static"
-    db_path: Path = Path(os.getenv("DB_PATH", str(BASE_DIR / "inventario.db")))
-    backup_dir: Path = Path(os.getenv("BACKUP_DIR", str(BASE_DIR / "backups")))
-    secret_key: str = os.getenv("SECRET_KEY", "droid-wms-local-secret-change-me-2026")
-    app_password_hash: str = os.getenv(
-        "APP_PASSWORD_HASH",
-        generate_password_hash(os.getenv("APP_PASSWORD", "mediaworld")),
+    db_path: Path = Path(os.getenv("DB_PATH") or str(BASE_DIR / "inventario.db"))
+    backup_dir: Path = Path(os.getenv("BACKUP_DIR") or str(BASE_DIR / "backups"))
+    secret_key: str = os.getenv("SECRET_KEY") or "droid-wms-local-secret-change-me-2026"
+    app_password_hash: str = os.getenv("APP_PASSWORD_HASH") or generate_password_hash(
+        os.getenv("APP_PASSWORD") or "mediaworld"
     )
-    close_pin_hash: str = os.getenv(
-        "CLOSE_PIN_HASH",
-        generate_password_hash(os.getenv("CLOSE_PIN", "1979")),
+    close_pin_hash: str = os.getenv("CLOSE_PIN_HASH") or generate_password_hash(
+        os.getenv("CLOSE_PIN") or "1979"
     )
     session_cookie_name: str = "droid_wms_session"
-    remember_max_age: int = 60 * 60 * 24 * 3650  # 10 anni ("Ricorda per sempre")
+    remember_max_age: int = 60 * 60 * 24 * 3650
 
 
 @dataclass(frozen=True)
