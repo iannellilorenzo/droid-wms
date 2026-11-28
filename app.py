@@ -80,8 +80,16 @@ def load_or_init_security():
     if os.path.exists(SEC_PATH):
         with open(SEC_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
-            pwd_hash = data.get("pwd_hash") or data.get("pin_hash")
-            return data["secret_key"], pwd_hash
+        pwd_hash = data.get("pwd_hash") or data.get("pin_hash")
+        close_pin_hash = data.get("close_pin_hash")
+        if not close_pin_hash:
+            close_pin_hash = generate_password_hash("1979", method="pbkdf2:sha256", salt_length=16)
+            data["close_pin_hash"] = close_pin_hash
+            with open(SEC_PATH, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.chmod(SEC_PATH, 0o600)
+        return data["secret_key"], pwd_hash, close_pin_hash
+
     print("\n--- CONFIGURAZIONE NUOVA PASSWORD STRONG ---")
     while True:
         pwd = getpass.getpass("Incolla la nuova password (almeno 32 caratteri): ").strip()
@@ -91,14 +99,15 @@ def load_or_init_security():
     data = {
         "secret_key": secrets.token_hex(32),
         "pwd_hash": generate_password_hash(pwd, method="pbkdf2:sha256", salt_length=16),
+        "close_pin_hash": generate_password_hash("1979", method="pbkdf2:sha256", salt_length=16),
     }
     with open(SEC_PATH, "w", encoding="utf-8") as f:
         json.dump(data, f)
     os.chmod(SEC_PATH, 0o600)
-    return data["secret_key"], data["pwd_hash"]
+    return data["secret_key"], data["pwd_hash"], data["close_pin_hash"]
 
 
-SECRET_KEY, PWD_HASH = load_or_init_security()
+SECRET_KEY, PWD_HASH, CLOSE_PIN_HASH = load_or_init_security()
 SERIALIZER = URLSafeTimedSerializer(SECRET_KEY, salt="droid-wms-auth")
 
 
@@ -190,12 +199,15 @@ def midnight_scheduler():
         now = datetime.now(TZ_ROME)
         today_str = now.strftime("%Y-%m-%d")
         if now.hour == 0 and now.minute < 5 and last_run_date != today_str:
-            yesterday_str = (now - timedelta(days=1)).strftime("%Y-%m-%d")
-            try:
-                run_nightly_backup_and_reset(yesterday_str)
-                last_run_date = today_str
-            except Exception as e:
-                print(f"[BACKUP ERROR] {e}")
+            yesterday = now - timedelta(days=1)
+            # Chiusura automatica SOLO per Sabato (5) e Domenica (6) appena conclusi
+            if yesterday.weekday() in (5, 6):
+                yesterday_str = yesterday.strftime("%Y-%m-%d")
+                try:
+                    run_nightly_backup_and_reset(yesterday_str)
+                except Exception as e:
+                    print(f"[BACKUP ERROR] {e}")
+            last_run_date = today_str
 
         next_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=5, microsecond=0)
         sleep_sec = max(15.0, min((next_midnight - now).total_seconds(), 1800.0))
@@ -265,7 +277,6 @@ def normalize_mw(val):
 def extract_structured_meta(titolo, specs):
     up_title = titolo.upper()
 
-    # Fast-path per Marchio
     marchio = (specs.get("Marchio") or specs.get("Marca") or "").strip().upper()
     if not marchio:
         if up_title.startswith("SAM "):
@@ -278,15 +289,13 @@ def extract_structured_meta(titolo, specs):
                     marchio = b
                     break
 
-    # Fast-path per Prezzo
     prezzo = None
-    raw_price = specs.get("Prezzo EUR") or specs.get("Prezzo")
-    if raw_price:
+    raw_price = specs.get("Prezzo EUR") if "Prezzo EUR" in specs else specs.get("Prezzo")
+    if raw_price is not None and str(raw_price).strip() != "":
         m_price = RE_PRICE.search(str(raw_price))
         if m_price:
             prezzo = float(m_price.group(1).replace(",", "."))
 
-    # Fast-path per Schermo, RAM, SSD
     schermo = str(specs.get("Schermo pollici") or "").strip()
     ram = str(specs.get("RAM GB") or "").strip()
     ssd = str(specs.get("SSD GB") or "").strip()
@@ -481,7 +490,7 @@ HTML_SPA = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>droid-wms v3.0.0</title>
+<title>droid-wms v3.1.0</title>
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -512,7 +521,6 @@ HTML_SPA = r"""<!doctype html>
     max-width:740px;
     margin-inline:auto;
   }
-  /* TOP HEADER (1 RIGA PULITA) */
   .topbar {
     display:flex;
     justify-content:space-between;
@@ -559,7 +567,6 @@ HTML_SPA = r"""<!doctype html>
     padding:0;
   }
 
-  /* KPI BAR */
   .kpi-bar { display:grid; grid-template-columns:repeat(2, 1fr); gap:6px; margin-bottom:8px; }
   .kpi-btn {
     background:var(--card);
@@ -587,7 +594,6 @@ HTML_SPA = r"""<!doctype html>
   .kpi-chip.sub { border-style:dashed; font-size:11px; padding:5px 9px; }
   .kpi-chip.selected { border-color:var(--blue); background:rgba(56,189,248,0.18); color:#bae6fd; }
 
-  /* STICKY SEARCH & FILTER BAR */
   .sticky-bar {
     position:sticky;
     top:0;
@@ -647,8 +653,7 @@ HTML_SPA = r"""<!doctype html>
     margin-top:8px;
   }
 
-  /* FORM & GENERIC CONTROLS */
-  input[type=text], input[type=url], input[type=number], input[type=file], select {
+  input[type=text], input[type=url], input[type=number], input[type=password], input[type=file], select {
     width:100%; padding:10px 12px; border-radius:10px; border:1px solid #323238;
     background:#09090b; color:#fff; font-size:14px; font-family:inherit;
   }
@@ -660,7 +665,6 @@ HTML_SPA = r"""<!doctype html>
   button.qty { width:40px; height:40px; font-size:20px; padding:0; border-radius:10px; }
   label.lbl { display:block; font-size:11px; color:var(--muted); margin-bottom:3px; }
 
-  /* PRODUCT CARDS (COMPATTE) */
   .card {
     background:var(--card);
     border:1px solid var(--border);
@@ -728,6 +732,11 @@ HTML_SPA = r"""<!doctype html>
     display:inline-flex;
     align-items:center;
   }
+  .price-pill.na {
+    background:#18181c;
+    color:var(--muted);
+    border:1px solid #323238;
+  }
   .note-pill {
     margin-top:7px;
     background:rgba(251,191,36,0.09);
@@ -745,7 +754,6 @@ HTML_SPA = r"""<!doctype html>
   .specs td { padding:5px 4px; border-bottom:1px solid #1f1f24; vertical-align:top; }
   .specs td:first-child { color:var(--muted); width:42%; }
 
-  /* FLOATING ACTION BUTTON (+ AD ALTEZZA POLLICE) */
   .fab {
     position:fixed;
     right:18px;
@@ -767,7 +775,6 @@ HTML_SPA = r"""<!doctype html>
   }
   .fab:active { transform:scale(0.94); }
 
-  /* BOTTOM SHEETS / MODALS */
   .sheet-backdrop {
     display:none;
     position:fixed;
@@ -850,7 +857,6 @@ HTML_SPA = r"""<!doctype html>
 <div id="kpiBar" class="kpi-bar"></div>
 <div id="kpiDrawer" class="kpi-drawer" style="display:none;"></div>
 
-<!-- BARRA RICERCA STICKY + FILTRI A SCOMPARSA -->
 <div class="sticky-bar">
   <div class="search-row">
     <div class="search-wrap">
@@ -926,7 +932,6 @@ HTML_SPA = r"""<!doctype html>
 
 <div id="productList"></div>
 
-<!-- TASTO FLOTTANTE + AD ALTEZZA POLLICE -->
 <button type="button" class="fab" onclick="openAddModal()" aria-label="Aggiungi prodotto">+</button>
 
 <!-- SHEET 1: MENU PRINCIPALE (⋮) -->
@@ -955,9 +960,9 @@ HTML_SPA = r"""<!doctype html>
       </form>
     </div>
 
-    <button type="button" class="menu-item" onclick="closeSheet('menuModal');manualCloseDay();">
+    <button type="button" class="menu-item" onclick="openCloseDayModal()">
       <span>🌙 Chiudi giornata ora</span>
-      <span style="color:var(--muted);font-size:11px;">Backup + Reset</span>
+      <span style="color:var(--muted);font-size:11px;">PIN richiesto</span>
     </button>
 
     <a href="/logout" class="menu-item danger" style="margin-bottom:0;">
@@ -998,13 +1003,17 @@ HTML_SPA = r"""<!doctype html>
           <input type="text" id="pEan" inputmode="numeric" pattern="[0-9]{12,13}" placeholder="es. 0199276800732" oninput="this.value=this.value.replace(/\D/g,'')">
         </div>
       </div>
-      <div class="grid2" style="margin-bottom:12px;">
+      <div class="grid3" style="margin-bottom:12px;">
+        <div>
+          <label class="lbl">Prezzo € (facolt.)</label>
+          <input type="text" id="pPrice" inputmode="decimal" placeholder="N/A">
+        </div>
         <div>
           <label class="lbl">Giacenza iniziale</label>
           <input type="number" id="pQty" value="1" min="0">
         </div>
         <div style="padding-top:18px;">
-          <label style="font-size:13px;"><input type="checkbox" id="pEsposto"> Esposto in corsia</label>
+          <label style="font-size:12.5px;"><input type="checkbox" id="pEsposto"> Esposto</label>
         </div>
       </div>
       <button type="submit" style="width:100%;">Salva prodotto</button>
@@ -1056,17 +1065,34 @@ HTML_SPA = r"""<!doctype html>
   </div>
 </div>
 
+<!-- SHEET 4: CONFERMA CHIUSURA GIORNATA CON PIN -->
+<div id="closeDayModal" class="sheet-backdrop" onclick="if(event.target===this)closeSheet('closeDayModal')">
+  <div class="sheet-box" style="max-width:380px;">
+    <div class="sheet-hdr">
+      <strong style="font-size:16px;">Conferma Chiusura Giornata</strong>
+      <button type="button" onclick="closeSheet('closeDayModal')" style="background:transparent;color:var(--muted);padding:4px 8px;">✕</button>
+    </div>
+    <p style="font-size:13px;color:var(--muted);margin:0 0 12px;line-height:1.4;">
+      Salva il backup CSV, elimina i prodotti a giacenza 0 e azzera tutti i contatori <strong style="color:var(--text)">+n / -n</strong>.
+    </p>
+    <form onsubmit="submitCloseDay(event)">
+      <label class="lbl">Inserisci PIN di sicurezza</label>
+      <input type="password" id="closeDayPin" inputmode="numeric" pattern="[0-9]*" placeholder="••••" required style="font-size:18px;letter-spacing:4px;text-align:center;margin-bottom:12px;">
+      <button type="submit" id="closeDayBtn" style="width:100%;">Conferma & Chiudi giornata</button>
+    </form>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 
 <script>
 let PRODUCTS = [];
-let KPI_TAB = null;       // 'esposti' | 'pezzi' | 'variazioni' | null
-let KPI_SUBFILTER = null; // { mode, brand, categoria, cpu } | null
+let KPI_TAB = null;
+let KPI_SUBFILTER = null;
 let REPORT_FILTER = 'Lenovo';
 let _searchTimer = null;
 let _deferredInstallPrompt = null;
 
-// Buffer riusabile zero-allocation per Levenshtein
 let _levBuf0 = new Int32Array(64);
 let _levBuf1 = new Int32Array(64);
 
@@ -1095,6 +1121,14 @@ function openAddModal() {
     const inp = document.getElementById('fetchUrl');
     if (inp) inp.focus();
   }, 60);
+}
+
+function openCloseDayModal() {
+  closeSheet('menuModal');
+  const inp = document.getElementById('closeDayPin');
+  if (inp) inp.value = '';
+  openSheet('closeDayModal');
+  setTimeout(() => { if (inp) inp.focus(); }, 60);
 }
 
 document.addEventListener('keydown', (e) => {
@@ -1514,9 +1548,11 @@ function renderCard(p) {
   const specsRows = Object.entries(p.specs || {})
     .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('');
 
-  const pricePill = p.meta.prezzo !== null
-    ? `<span class="price-pill">€ ${Number.isInteger(p.meta.prezzo) ? p.meta.prezzo : p.meta.prezzo.toFixed(2)}<button type="button" data-action="price" title="Modifica prezzo" style="background:transparent;border:none;color:var(--muted);padding:2px 4px;margin-left:5px;cursor:pointer;display:inline-flex;align-items:center;">${PEN_SVG}</button></span>`
-    : `<button type="button" class="sec" data-action="price" title="Imposta prezzo" style="padding:7px 10px;border-radius:20px;font-size:12px;color:#fbbf24;">+ €</button>`;
+  const hasPrice = p.meta.prezzo !== null && p.meta.prezzo !== undefined;
+  const priceLabel = hasPrice
+    ? `€ ${Number.isInteger(p.meta.prezzo) ? p.meta.prezzo : p.meta.prezzo.toFixed(2)}`
+    : 'N/A';
+  const pricePill = `<span class="price-pill ${hasPrice ? '' : 'na'}">${priceLabel}<button type="button" data-action="price" title="Modifica prezzo" style="background:transparent;border:none;color:var(--muted);padding:2px 4px;margin-left:5px;cursor:pointer;display:inline-flex;align-items:center;">${PEN_SVG}</button></span>`;
 
   const hasNote = Boolean(p.note && p.note.trim());
   const notePillHtml = hasNote
@@ -1682,7 +1718,6 @@ function renderList() {
   container.innerHTML = filtered.map(renderCard).join('');
 }
 
-// Event Delegation centralizzata sulle schede prodotto
 document.getElementById('productList').addEventListener('click', async (e) => {
   const trigger = e.target.closest('[data-action]');
   if (!trigger) return;
@@ -1766,7 +1801,7 @@ function buildReportText(targetFilter) {
       ? `${brand} ${rawTitle}`
       : rawTitle;
     const qtySold = Math.abs(p.delta);
-    let priceStr = '';
+    let priceStr = 'N/A';
     if (p.meta.prezzo !== null && p.meta.prezzo !== undefined) {
       priceStr = Number.isInteger(p.meta.prezzo)
         ? String(p.meta.prezzo)
@@ -1918,7 +1953,7 @@ async function editPrice(id) {
   if (idx === -1) return;
   const p = PRODUCTS[idx];
   const curr = (p.meta.prezzo !== null && p.meta.prezzo !== undefined) ? String(p.meta.prezzo).replace('.', ',') : '';
-  const input = prompt(`Nuovo prezzo (€) per ${p.titolo}:`, curr);
+  const input = prompt(`Nuovo prezzo (€) per ${p.titolo} (lascia vuoto per N/A):`, curr);
   if (input === null) return;
 
   const trimmed = input.trim();
@@ -1952,7 +1987,7 @@ async function editPrice(id) {
     if (currIdx !== -1) PRODUCTS[currIdx] = prepareSearchIndex(data);
     updateSingleCard(id);
   }
-  showToast('Prezzo aggiornato');
+  showToast(parsed === null ? 'Prezzo impostato su N/A' : 'Prezzo aggiornato');
 }
 
 async function saveNote(id) {
@@ -1992,7 +2027,9 @@ async function fetchFromUrl() {
   document.getElementById('pMw').value = data.codice_mw || '';
   document.getElementById('pEan').value = data.ean || '';
   document.getElementById('pSourceUrl').value = data.source_url || '';
-  document.getElementById('pSpecsJson').value = JSON.stringify(data.specifiche || {});
+  const specs = data.specifiche || {};
+  document.getElementById('pPrice').value = specs['Prezzo EUR'] || specs['Prezzo'] || '';
+  document.getElementById('pSpecsJson').value = JSON.stringify(specs);
   showToast('Scheda estratta: verifica e salva');
 }
 
@@ -2002,6 +2039,7 @@ async function saveProduct(e) {
     titolo: document.getElementById('pTitle').value,
     codice_mw: document.getElementById('pMw').value,
     ean: document.getElementById('pEan').value,
+    prezzo: document.getElementById('pPrice').value,
     giacenza: parseInt(document.getElementById('pQty').value || '0', 10),
     esposto: document.getElementById('pEsposto').checked,
     source_url: document.getElementById('pSourceUrl').value,
@@ -2058,10 +2096,34 @@ async function deleteProduct(id) {
   showToast('Prodotto eliminato');
 }
 
-async function manualCloseDay() {
-  if (!confirm('Salvare il backup CSV ora, eliminare i prodotti a giacenza 0 e azzerare tutti i contatori +n/-n?')) return;
-  const { ok, data } = await apiFetch('/api/close-day', { method: 'POST' });
-  if (!ok) { showToast(data.error || 'Errore chiusura giornata'); return; }
+async function submitCloseDay(e) {
+  e.preventDefault();
+  const pinInput = document.getElementById('closeDayPin');
+  const pin = (pinInput.value || '').trim();
+  if (!pin) return;
+
+  const btn = document.getElementById('closeDayBtn');
+  btn.textContent = 'Verifica...';
+  btn.disabled = true;
+
+  const { ok, data } = await apiFetch('/api/close-day', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ pin })
+  });
+
+  btn.textContent = 'Conferma & Chiudi giornata';
+  btn.disabled = false;
+
+  if (!ok) {
+    pinInput.value = '';
+    pinInput.focus();
+    showToast(data.error || 'PIN errato');
+    return;
+  }
+
+  pinInput.value = '';
+  closeSheet('closeDayModal');
   showToast('Backup salvato e contatori azzerati!');
   loadProducts();
 }
@@ -2125,7 +2187,6 @@ async def login_submit(request: Request):
     ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
     now = time.time()
 
-    # Pulizia periodica record scaduti
     for k in [k for k, v in LOGIN_ATTEMPTS.items() if v["until"] and now >= v["until"]]:
         LOGIN_ATTEMPTS.pop(k, None)
 
@@ -2191,9 +2252,30 @@ async def api_save(request: Request):
     ean = normalize_ean(data.get("ean"))
     giacenza = max(0, int(data.get("giacenza") or 0))
     esposto = 1 if data.get("esposto") else 0
-    specifiche = data.get("specifiche") or "{}"
-    if isinstance(specifiche, dict):
-        specifiche = json.dumps(specifiche, ensure_ascii=False)
+
+    raw_specs = data.get("specifiche") or {}
+    if isinstance(raw_specs, str):
+        try:
+            spec_dict = json.loads(raw_specs)
+        except Exception:
+            spec_dict = {}
+    elif isinstance(raw_specs, dict):
+        spec_dict = dict(raw_specs)
+    else:
+        spec_dict = {}
+
+    raw_price = data.get("prezzo")
+    if raw_price is not None and str(raw_price).strip() != "":
+        cleaned = RE_CLEAN_NUM.sub("", str(raw_price)).replace(",", ".")
+        try:
+            p_val = round(float(cleaned), 2)
+            if p_val >= 0:
+                spec_dict["Prezzo EUR"] = str(int(p_val)) if p_val.is_integer() else f"{p_val:.2f}".replace(".", ",")
+                spec_dict.pop("Prezzo", None)
+        except ValueError:
+            return JSONResponse({"error": "Prezzo non valido"}, status_code=400)
+
+    specifiche = json.dumps(spec_dict, ensure_ascii=False)
     source_url = data.get("source_url") or ""
 
     if not codice_mw and not ean:
@@ -2396,6 +2478,13 @@ async def api_delete(request: Request):
 
 
 async def api_close_day(request: Request):
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    pin = str(data.get("pin") or "").strip()
+    if not pin or not check_password_hash(CLOSE_PIN_HASH, pin):
+        return JSONResponse({"error": "PIN errato"}, status_code=403)
     await asyncio.to_thread(run_nightly_backup_and_reset)
     return JSONResponse({"ok": True})
 
@@ -2428,7 +2517,7 @@ async def pwa_manifest(request: Request):
 
 
 async def pwa_sw(request: Request):
-    js = """const CACHE = 'droid-wms-v300';
+    js = """const CACHE = 'droid-wms-v310';
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/manifest.json', '/icon.svg'])).catch(() => {}));
