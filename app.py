@@ -2332,14 +2332,14 @@ async def api_import_csv(request: Request):
                     giacenza = 0
 
                 esp_raw = (row.get("Esposti") or "").strip().upper()
-                esposto = 1 if esp_raw in ("SI", "SÌ", "1", "TRUE", "YES") else 0
+                esposto_new = 1 if esp_raw in ("SI", "SÌ", "1", "TRUE", "YES") else 0
                 specs = {k: row[k].strip() for k in spec_cols if row.get(k) and row[k].strip()}
 
                 existing = None
                 if codice_mw:
-                    existing = conn.execute("SELECT id, specifiche FROM prodotti WHERE codice_mw = ?", (codice_mw,)).fetchone()
+                    existing = conn.execute("SELECT id, specifiche, esposto FROM prodotti WHERE codice_mw = ?", (codice_mw,)).fetchone()
                 if not existing and ean:
-                    existing = conn.execute("SELECT id, specifiche FROM prodotti WHERE ean = ?", (ean,)).fetchone()
+                    existing = conn.execute("SELECT id, specifiche, esposto FROM prodotti WHERE ean = ?", (ean,)).fetchone()
 
                 if existing:
                     try:
@@ -2347,13 +2347,14 @@ async def api_import_csv(request: Request):
                     except Exception:
                         old_specs = {}
                     old_specs.update(specs)
+                    esposto_upd = esposto_new if esp_raw else existing["esposto"]
                     conn.execute(
                         """UPDATE prodotti
                            SET titolo = ?, specifiche = ?, giacenza = ?, giacenza_base = ?, esposto = ?,
                                codice_mw = COALESCE(?, codice_mw), ean = COALESCE(?, ean),
                                updated_at = CURRENT_TIMESTAMP
                            WHERE id = ?""",
-                        (titolo, json.dumps(old_specs, ensure_ascii=False), giacenza, giacenza, esposto, codice_mw, ean, existing["id"]),
+                        (titolo, json.dumps(old_specs, ensure_ascii=False), giacenza, giacenza, esposto_upd, codice_mw, ean, existing["id"]),
                     )
                     aggiornati += 1
                 else:
