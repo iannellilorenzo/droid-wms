@@ -467,6 +467,7 @@ def render_login(error: str = ""):
   .remember input {{ width:18px; height:18px; accent-color:#e11d48; cursor:pointer; }}
   button {{ width:100%; padding:14px; font-size:16px; font-weight:600; border:none; border-radius:10px; background:#e11d48; color:#fff; cursor:pointer; }}
   .err {{ color:#fb7185; font-size:14px; margin-top:12px; text-align:center; }}
+  .badge.target { background: rgba(245, 158, 11, 0.14); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.42); font-weight: 700; letter-spacing: .2px; }
 </style>
 </head>
 <body>
@@ -491,7 +492,7 @@ HTML_SPA = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>droid-wms v3.3.1</title>
+<title>droid-wms v3.3.2</title>
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1611,6 +1612,7 @@ function renderCard(p) {
       ${deltaBadge}
       ${p.codice_mw ? `<span class="badge mw-copy" data-action="copy-mw" data-mw="${esc(p.codice_mw)}" title="Tocca per copiare">MW: ${esc(p.codice_mw)}</span>` : ''}
       ${p.ean ? `<span class="badge mw-copy" data-action="scan-ean" title="Tocca per modificare o scansionare EAN">EAN: ${esc(p.ean)}</span>` : `<button type="button" class="badge" data-action="scan-ean" style="background:rgba(56,189,248,0.14);color:var(--blue);border:1px solid rgba(56,189,248,0.45);cursor:pointer;">📷 +EAN</button>`}
+          ${(() => { const tf = getTargetFlags(p); let b = ""; if (tf.lenovo) b += '<span class="badge target">TARGET LENOVO</span>'; if (tf.hp) b += '<span class="badge target">TARGET HP</span>'; if (tf.intel) b += '<span class="badge target">TARGET INTEL 3ª</span>'; return b; })()}
       ${p.meta.ram ? `<span class="badge">${esc(p.meta.ram)}GB</span>` : ''}
       ${p.meta.ssd ? `<span class="badge">${esc(p.meta.ssd)}GB</span>` : ''}
       ${p.meta.gpu_tipo === 'Dedicata' ? `<span class="badge" style="color:#c084fc;">GPU Ded.</span>` : ''}
@@ -1733,12 +1735,10 @@ function getTargetFlags(p) {
     isHpTarget = /\bomni\s*book\b/i.test(fullText);
   }
 
-  let isIntelTarget = false;
-  if (p.meta.cpu_brand === 'Intel' || /\bintel\b/i.test(fullText)) {
-    const hasSeries3Code = /\b(?:u|c|ultra|core)\s*[3579]\s*-?\s*3\d{2}[a-z0-9]*\b/i.test(fullText);
-    const hasSeries3Text = /\b(?:serie\s*3|series\s*3|3[aª]\s*serie)\b/i.test(fullText);
-    isIntelTarget = hasSeries3Code || hasSeries3Text;
-  }
+  const isNotAmd = p.meta.cpu_brand !== 'AMD' && !/\b(?:amd|ryzen|ryz\d*)\b/i.test(fullText);
+  const hasSeries3Code = /\b(?:core(?:\s+ultra)?|ultra|ci?|u)\s*[3579]\s*-?\s*3\d{2}[a-z0-9]*\b/i.test(fullText);
+  const hasSeries3Text = (p.meta.cpu_brand === 'Intel' || /\bintel\b/i.test(fullText)) && /\b(?:serie\s*3|series\s*3|3[aª]\s*serie)\b/i.test(fullText);
+  const isIntelTarget = isNotAmd && (hasSeries3Code || hasSeries3Text);
 
   return { lenovo: isLenovoTarget, hp: isHpTarget, intel: isIntelTarget };
 }
@@ -2864,7 +2864,7 @@ async def pwa_manifest(request: Request):
 
 
 async def pwa_sw(request: Request):
-    js = """const CACHE = 'droid-wms-v331';
+    js = """const CACHE = 'droid-wms-v332';
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/manifest.json', '/icon.svg'])).catch(() => {}));
