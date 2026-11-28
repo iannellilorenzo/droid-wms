@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#09090b">
+  <title>droid-wms v4.0.0</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="stylesheet" href="/static/css/app.css?v=4.0.0">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <div class="topbar__head">
+        <div class="brand">
+          <span class="brand__title">droid-wms</span>
+          <span class="brand__ver">v4.0.0</span>
+        </div>
+
+        <div class="row">
+          <button type="button" id="filterToggleBtn" class="btn btn--secondary">Filtri</button>
+          <div class="menu-wrap">
+            <button type="button" id="menuToggleBtn" class="btn btn--secondary btn--icon" aria-label="Menu">⋮</button>
+            <div id="menuDropdown" class="dropdown hidden">
+              <button type="button" class="dropdown__item" data-menu="add-product">+ Aggiungi prodotto</button>
+              <button type="button" class="dropdown__item" data-menu="import-csv">Importa / Aggiorna CSV MW</button>
+              <button type="button" class="dropdown__item" data-menu="backups">Backup database</button>
+              <button type="button" class="dropdown__item" data-menu="close-day">Chiudi giornata ora</button>
+              <button type="button" class="dropdown__item" data-menu="logout">Esci</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mb-8">
+        <input type="search" id="searchInput" class="input" placeholder="Cerca modello, PIM, EAN, CPU, GPU...">
+      </div>
+
+      <div class="grid-3">
+        <div>
+          <label class="field-label" for="sortSelect">Ordina</label>
+          <select id="sortSelect" class="select">
+            <option value="esposto">Esposti prima</option>
+            <option value="price_asc">Prezzo ↑</option>
+            <option value="price_desc">Prezzo ↓</option>
+            <option value="qty_desc">Giacenza ↓</option>
+            <option value="qty_asc">Giacenza ↑</option>
+            <option value="name_asc">Nome A→Z</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="field-label" for="quickFilter">Stato</label>
+          <select id="quickFilter" class="select">
+            <option value="all">Tutti</option>
+            <option value="esposti">Solo Esposti</option>
+            <option value="non_esposti">Non Esposti</option>
+            <option value="changed">Variazioni (+n/-n)</option>
+            <option value="restock">Riassortire (≤1)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="field-label" for="fTarget">Target</label>
+          <select id="fTarget" class="select">
+            <option value="">Tutti</option>
+            <option value="all_target">Tutti Target</option>
+            <option value="lenovo">Target Lenovo</option>
+            <option value="hp">Target HP</option>
+            <option value="intel">Target Intel 3ª</option>
+          </select>
+        </div>
+      </div>
+
+      <section id="filterDrawer" class="filter-drawer hidden">
+        <div class="grid-2 mb-8">
+          <div>
+            <label class="field-label" for="fBrand">Marchio</label>
+            <select id="fBrand" class="select"><option value="">Tutti i marchi</option></select>
+          </div>
+          <div>
+            <label class="field-label" for="fGpu">Grafica</label>
+            <select id="fGpu" class="select">
+              <option value="">Tutte</option>
+              <option value="yes">Solo GPU dedicata</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-3 mb-8">
+          <div>
+            <label class="field-label" for="fRam">RAM</label>
+            <select id="fRam" class="select">
+              <option value="">Tutte</option>
+              <option value="4 GB">4 GB</option>
+              <option value="8 GB">8 GB</option>
+              <option value="16 GB">16 GB</option>
+              <option value="32 GB">32 GB</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="fSsd">Archiviazione</label>
+            <select id="fSsd" class="select">
+              <option value="">Tutte</option>
+              <option value="64 GB">64 GB</option>
+              <option value="128 GB">128 GB</option>
+              <option value="256 GB">256 GB</option>
+              <option value="512 GB">512 GB</option>
+              <option value="1 TB">1 TB</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="fMaxPrice">Prezzo max (€)</label>
+            <input type="number" id="fMaxPrice" class="input" min="0" step="10" placeholder="es. 799">
+          </div>
+        </div>
+
+        <button type="button" id="resetFiltersBtn" class="btn btn--secondary btn--full">Azzera filtri</button>
+      </section>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="stats-bar">
+      <span id="statsText">Caricamento inventario...</span>
+    </div>
+    <section id="productList" class="product-list"></section>
+  </main>
+
+  <!-- MODAL: SCANNER EAN -->
+  <div id="eanScanModal" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Codice a barre EAN</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-sheet="eanScanModal">✕</button>
+      </div>
+      <p id="eanProductLabel" class="text-muted text-sm mb-8"></p>
+
+      <div id="eanCameraBox" class="scanner-viewport hidden">
+        <video id="eanVideo" class="scanner-viewport__video" playsinline webkit-playsinline autoplay muted></video>
+        <div class="scanner-viewport__reticle"></div>
+        <div class="scanner-viewport__hint">Inquadra il codice a barre del cartellino MW</div>
+      </div>
+
+      <p id="eanScanStatus" class="text-amber text-sm mb-8 hidden"></p>
+
+      <div class="mb-12">
+        <input type="file" id="eanPhotoInput" accept="image/*" capture="environment" class="hidden">
+        <button type="button" id="eanPhotoTrigger" class="btn btn--secondary btn--full">📸 Scatta foto al cartellino</button>
+      </div>
+
+      <form id="eanManualForm">
+        <label class="field-label" for="eanManualInput">Codice EAN (12 o 13 cifre)</label>
+        <div class="row">
+          <input type="text" id="eanManualInput" class="input" inputmode="numeric" pattern="[0-9]{12,13}" placeholder="es. 0199276800732" required>
+          <button type="submit" class="btn">Salva</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: NUOVO PRODOTTO -->
+  <div id="addProductModal" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Nuovo prodotto</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-sheet="addProductModal">✕</button>
+      </div>
+
+      <form id="addProductForm">
+        <div class="mb-8">
+          <label class="field-label">Titolo / Modello *</label>
+          <input type="text" name="titolo" class="input" required placeholder="es. LENOVO — IdeaPad Slim 5">
+        </div>
+        <div class="grid-2 mb-8">
+          <div>
+            <label class="field-label">Codice PIM</label>
+            <input type="text" name="codice_mw" class="input" inputmode="numeric" placeholder="es. 595191">
+          </div>
+          <div>
+            <label class="field-label">EAN (facoltativo)</label>
+            <input type="text" name="ean" class="input" inputmode="numeric" placeholder="12 o 13 cifre">
+          </div>
+        </div>
+        <div class="grid-2 mb-12">
+          <div>
+            <label class="field-label">Prezzo (€, opzionale)</label>
+            <input type="text" name="prezzo" class="input" inputmode="decimal" placeholder="es. 699,00">
+          </div>
+          <div>
+            <label class="field-label">Giacenza iniziale</label>
+            <input type="number" name="giacenza" class="input" min="0" value="1" required>
+          </div>
+        </div>
+        <button type="submit" class="btn btn--full">Crea prodotto</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: IMPORT CSV -->
+  <div id="importCsvModal" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Importa CSV MediaWorld</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-sheet="importCsvModal">✕</button>
+      </div>
+      <p class="text-muted text-sm mb-12">
+        Aggiorna giacenze e specifiche per PIM/EAN mantenendo prezzi e stato esposto sui modelli esistenti.
+      </p>
+      <form id="importCsvForm">
+        <div class="mb-12">
+          <input type="file" id="csvFileInput" accept=".csv,text/csv" class="input" required>
+        </div>
+        <button type="submit" class="btn btn--full">Carica e aggiorna</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: BACKUP -->
+  <div id="backupModal" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Backup database</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-sheet="backupModal">✕</button>
+      </div>
+      <div id="backupList"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: CHIUDI GIORNATA -->
+  <div id="closeDayModal" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Chiudi giornata</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-sheet="closeDayModal">✕</button>
+      </div>
+      <p class="text-muted text-sm mb-12">
+        Crea un backup del database, rimuove i prodotti con giacenza 0 e azzera i contatori giornalieri (+n / -n).
+      </p>
+      <form id="closeDayForm">
+        <div class="mb-12">
+          <label class="field-label" for="closeDayPin">PIN di conferma</label>
+          <input type="password" id="closeDayPin" class="input" inputmode="numeric" required placeholder="••••">
+        </div>
+        <button type="submit" class="btn btn--danger btn--full">Conferma chiusura</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/static/js/app.js?v=4.0.0"></script>
+</body>
+</html>

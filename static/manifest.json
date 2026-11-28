@@ -1,0 +1,9 @@
+{
+  "name": "droid-wms — Inventario MediaWorld",
+  "short_name": "droid-wms",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": []
+}
