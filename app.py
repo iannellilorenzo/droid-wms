@@ -491,7 +491,7 @@ HTML_SPA = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>droid-wms v3.1.0</title>
+<title>droid-wms v3.2.0</title>
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -870,7 +870,7 @@ HTML_SPA = r"""<!doctype html>
   </div>
 
   <div id="filterPanel" class="filter-drawer" style="display:none;">
-    <div class="grid2" style="margin-bottom:8px;">
+    <div class="grid3" style="margin-bottom:8px;">
       <div>
         <label class="lbl">Ordina per</label>
         <select id="sortSelect" onchange="renderList()">
@@ -885,11 +885,20 @@ HTML_SPA = r"""<!doctype html>
       <div>
         <label class="lbl">Stato rapido</label>
         <select id="quickFilter" onchange="renderList()">
-          <option value="all">Tutti i prodotti</option>
+          <option value="all">Tutti</option>
           <option value="esposti">Solo Esposti</option>
           <option value="non_esposti">Solo Non Esposti</option>
-          <option value="changed">Con variazioni oggi (+n / -n)</option>
-          <option value="restock">Da riassortire (Esposti ≤ 1 pz)</option>
+          <option value="changed">Variazioni (+n/-n)</option>
+          <option value="restock">Riassortire (≤1)</option>
+        </select>
+      </div>
+      <div>
+        <label class="lbl">Target</label>
+        <select id="fTarget" onchange="renderList()">
+          <option value="">Tutti</option>
+          <option value="all_target">Tutti Target</option>
+          <option value="lenovo">Target Lenovo</option>
+          <option value="intel">Target Intel 3ª</option>
         </select>
       </div>
     </div>
@@ -1147,7 +1156,7 @@ function updateFilterBadge() {
   let activeCount = 0;
   if (document.getElementById('sortSelect').value !== 'esposto') activeCount++;
   if (document.getElementById('quickFilter').value !== 'all') activeCount++;
-  ['fBrand', 'fScreen', 'fGpu', 'fRam', 'fSsd', 'fMaxPrice'].forEach(id => {
+  ['fTarget', 'fBrand', 'fScreen', 'fGpu', 'fRam', 'fSsd', 'fMaxPrice'].forEach(id => {
     if (document.getElementById(id).value !== '') activeCount++;
   });
   const btn = document.getElementById('btnFilterToggle');
@@ -1380,7 +1389,7 @@ function clearSearch() {
 }
 
 function resetFilters() {
-  ['fBrand','fScreen','fGpu','fRam','fSsd','fMaxPrice'].forEach(id => document.getElementById(id).value = '');
+  ['fTarget','fBrand','fScreen','fGpu','fRam','fSsd','fMaxPrice'].forEach(id => document.getElementById(id).value = '');
   document.getElementById('quickFilter').value = 'all';
   document.getElementById('sortSelect').value = 'esposto';
   KPI_TAB = null;
@@ -1658,6 +1667,43 @@ function updateSingleCard(id) {
   }
 }
 
+// Lista tablet Lenovo Target (da compilare con codici PIM/modelli dalla foto)
+const TARGET_LENOVO_TABLETS = [];
+
+function getTargetFlags(p) {
+  const brand = (p.meta.marchio || '').toUpperCase();
+  const cat = p.meta.categoria || 'Computer';
+  const specsText = Object.values(p.specs || {}).join(' ');
+  const fullText = `${p.titolo || ''} ${p.meta.modello || ''} ${specsText}`;
+  const low = fullText.toLowerCase();
+
+  let isLenovoTarget = false;
+  if (brand === 'LENOVO') {
+    if (cat === 'Computer') {
+      const isYoga = /\b(?:yoga|yslim\w*)\b/i.test(fullText);
+      const isSlim5 = /(?:ideapad\s*slim\s*5|ip\s*slim\s*5|ipslim5\w*|ip5[a-z0-9]*|slim\s*5)\b/i.test(fullText);
+      const isGaming = /\b(?:loq|loqess\w*|legion)\b/i.test(fullText);
+      isLenovoTarget = isYoga || isSlim5 || isGaming;
+    } else if (cat === 'Tablet' && TARGET_LENOVO_TABLETS.length > 0) {
+      const mw = String(p.codice_mw || '').trim();
+      const ean = String(p.ean || '').trim();
+      isLenovoTarget = TARGET_LENOVO_TABLETS.some(t => {
+        const needle = String(t).toLowerCase().trim();
+        return (mw && mw === needle) || (ean && ean === needle) || low.includes(needle);
+      });
+    }
+  }
+
+  let isIntelTarget = false;
+  if (p.meta.cpu_brand === 'Intel' || /\bintel\b/i.test(fullText)) {
+    const hasSeries3Code = /\b(?:u|c|ultra|core)\s*[3579]\s*-?\s*3\d{2}[a-z0-9]*\b/i.test(fullText);
+    const hasSeries3Text = /\b(?:serie\s*3|series\s*3|3[aª]\s*serie)\b/i.test(fullText);
+    isIntelTarget = hasSeries3Code || hasSeries3Text;
+  }
+
+  return { lenovo: isLenovoTarget, intel: isIntelTarget };
+}
+
 function matchesQuickFilter(p, quick) {
   switch (quick) {
     case 'esposti':     return Boolean(p.esposto);
@@ -1673,6 +1719,7 @@ function renderList() {
   const q = document.getElementById('searchInput').value;
   const sortBy = document.getElementById('sortSelect').value;
   const quick = document.getElementById('quickFilter').value;
+  const fTarget = document.getElementById('fTarget').value;
   const fBrand = document.getElementById('fBrand').value;
   const fScreen = document.getElementById('fScreen').value;
   const fGpu = document.getElementById('fGpu').value;
@@ -1683,6 +1730,12 @@ function renderList() {
   const scored = [];
   for (const p of PRODUCTS) {
     if (!matchesQuickFilter(p, quick)) continue;
+    if (fTarget) {
+      const tf = getTargetFlags(p);
+      if (fTarget === 'all_target' && !tf.lenovo && !tf.intel) continue;
+      if (fTarget === 'lenovo' && !tf.lenovo) continue;
+      if (fTarget === 'intel' && !tf.intel) continue;
+    }
     if (fBrand && p.meta.marchio !== fBrand) continue;
     if (fScreen && p.meta.schermo !== fScreen) continue;
     if (fGpu && p.meta.gpu_tipo !== fGpu) continue;
@@ -2519,7 +2572,7 @@ async def pwa_manifest(request: Request):
 
 
 async def pwa_sw(request: Request):
-    js = """const CACHE = 'droid-wms-v310';
+    js = """const CACHE = 'droid-wms-v320';
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/manifest.json', '/icon.svg'])).catch(() => {}));
