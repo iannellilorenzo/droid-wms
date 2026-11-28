@@ -25,7 +25,7 @@ _load_dotenv(BASE_DIR / ".env")
 @dataclass(frozen=True)
 class Settings:
     app_title: str = "droid-wms"
-    version: str = "5.0.0"
+    version: str = "5.0.1"
     base_dir: Path = BASE_DIR
     static_dir: Path = BASE_DIR / "static"
     db_path: Path = Path(os.getenv("DB_PATH", str(BASE_DIR / "inventario.db")))
@@ -40,17 +40,14 @@ class Settings:
         generate_password_hash(os.getenv("CLOSE_PIN", "1979")),
     )
     session_cookie_name: str = "droid_wms_session"
-    session_max_age: int = 60 * 60 * 24 * 30
+    remember_max_age: int = 60 * 60 * 24 * 3650  # 10 anni ("Ricorda per sempre")
 
 
 @dataclass(frozen=True)
 class TargetCatalogRules:
     lenovo_tablet_tokens: tuple[str, ...] = (
-        # Yoga Tab Plus
         "418737", "198155121869", "zaeg0015it", "tb520fu",
-        # Lenovo Idea Tab Pro
         "416146", "198153749089", "zae40020se", "tb373fu",
-        # Yoga Tab
         "548160", "198158756044", "zag60259se", "tb710fu",
     )
 

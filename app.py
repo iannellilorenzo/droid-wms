@@ -35,18 +35,22 @@ LOGIN_HTML = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Login — droid-wms</title>
-  <link rel="stylesheet" href="/static/css/app.css?v=5.0.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=5.0.1">
 </head>
 <body>
   <main class="login-shell">
     <section class="card">
-      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v5.0.0</span></h1>
+      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v5.0.1</span></h1>
       __ERROR__
       <form method="post" action="/login">
-        <div class="mb-12">
+        <div class="mb-8">
           <label class="field-label" for="pwd">Password</label>
-          <input type="password" id="pwd" name="password" class="input" autofocus required>
+          <input type="password" id="pwd" name="password" class="input" autocomplete="current-password" autofocus required>
         </div>
+        <label class="row text-sm text-muted mb-12">
+          <input type="checkbox" name="remember" value="1" checked>
+          <span>Ricorda questo dispositivo per sempre</span>
+        </label>
         <button type="submit" class="btn btn--full">Accedi</button>
       </form>
     </section>
@@ -116,18 +120,23 @@ async def action_login(request: Request) -> Response:
 
     form = await request.form()
     password = str(form.get("password") or "")
+    remember = form.get("remember") == "1"
     if not verify_app_password(password):
         record_failed_login(client_ip)
         return RedirectResponse(url="/login?err=Password+errata", status_code=303)
 
     clear_failed_logins(client_ip)
     resp = RedirectResponse(url="/", status_code=303)
+    cookie_kwargs = {
+        "httponly": True,
+        "samesite": "lax",
+    }
+    if remember:
+        cookie_kwargs["max_age"] = SETTINGS.remember_max_age
     resp.set_cookie(
         SETTINGS.session_cookie_name,
-        create_session_token(),
-        max_age=SETTINGS.session_max_age,
-        httponly=True,
-        samesite="lax",
+        create_session_token(remember=remember),
+        **cookie_kwargs,
     )
     return resp
 
