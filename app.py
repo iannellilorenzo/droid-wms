@@ -190,6 +190,7 @@ def run_nightly_backup_and_reset(date_str=None):
 
         conn.execute("DELETE FROM prodotti WHERE giacenza <= 0")
         conn.execute("UPDATE prodotti SET giacenza_base = giacenza, updated_at = CURRENT_TIMESTAMP")
+    with DB_LOCK, closing(get_db()) as conn:
         conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
 
 
