@@ -92,7 +92,8 @@ class Database:
                 if "specifiche" not in cols:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN specifiche TEXT NOT NULL DEFAULT '{}'")
                 if "updated_at" not in cols:
-                    conn.execute("ALTER TABLE prodotti ADD COLUMN updated_at TEXT DEFAULT CURRENT_TIMESTAMP")
+                    conn.execute("ALTER TABLE prodotti ADD COLUMN updated_at TEXT")
+                    conn.execute("UPDATE prodotti SET updated_at = CURRENT_TIMESTAMP WHERE updated_at IS NULL")
 
                 conn.execute(
                     """
