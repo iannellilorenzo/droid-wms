@@ -81,9 +81,7 @@ function hsvToRgb(h, s, v) {
   const c = v * s;
   const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
   const m = v - c;
-  let r1 = 0;
-  let g1 = 0;
-  let b1 = 0;
+  let r1 = 0, g1 = 0, b1 = 0;
   if (h < 60) [r1, g1, b1] = [c, x, 0];
   else if (h < 120) [r1, g1, b1] = [x, c, 0];
   else if (h < 180) [r1, g1, b1] = [0, c, x];
@@ -94,11 +92,8 @@ function hsvToRgb(h, s, v) {
 }
 
 function rgbToHsv(r, g, b) {
-  r /= 255;
-  g /= 255;
-  b /= 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
   const d = max - min;
   let h = 0;
   const s = max === 0 ? 0 : d / max;
@@ -138,9 +133,7 @@ function applyUiPreferences({ persist = true } = {}) {
   if (persist) {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme: state.ui.theme, accent: state.ui.accent }));
-    } catch {
-      // Ignore storage errors
-    }
+    } catch {}
   }
 }
 
@@ -173,9 +166,7 @@ function initUiPreferences() {
         state.ui.hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
       }
     }
-  } catch {
-    // Ignore storage errors
-  }
+  } catch {}
   applyUiPreferences({ persist: false });
 }
 
@@ -235,7 +226,7 @@ function closeDialog(id) {
 }
 
 function populateDynamicFilters() {
-  const brands = [...new Set(state.products.map((p) => (p.meta && p.meta.marchio) || '').filter(Boolean))].sort();
+  const brands = [...new Set(state.products.map((p) => p.meta.marchio).filter(Boolean))].sort();
   const brandSelect = document.getElementById('fBrand');
   const curBrand = brandSelect.value;
   brandSelect.innerHTML = '<option value="">Tutti i marchi</option>' +
@@ -243,7 +234,7 @@ function populateDynamicFilters() {
   brandSelect.value = brands.includes(curBrand) ? curBrand : '';
 
   const ramOrder = ['4 GB', '8 GB', '12 GB', '16 GB', '24 GB', '32 GB', '64 GB'];
-  const rams = [...new Set(state.products.map((p) => (p.meta && p.meta.ram) || '').filter(Boolean))]
+  const rams = [...new Set(state.products.map((p) => p.meta.ram).filter(Boolean))]
     .sort((a, b) => ramOrder.indexOf(a) - ramOrder.indexOf(b));
   const ramSelect = document.getElementById('fRam');
   const curRam = ramSelect.value;
@@ -252,7 +243,7 @@ function populateDynamicFilters() {
   ramSelect.value = rams.includes(curRam) ? curRam : '';
 
   const ssdOrder = ['64 GB', '128 GB', '256 GB', '512 GB', '1 TB', '2 TB'];
-  const ssds = [...new Set(state.products.map((p) => (p.meta && p.meta.ssd) || '').filter(Boolean))]
+  const ssds = [...new Set(state.products.map((p) => p.meta.ssd).filter(Boolean))]
     .sort((a, b) => ssdOrder.indexOf(a) - ssdOrder.indexOf(b));
   const ssdSelect = document.getElementById('fSsd');
   const curSsd = ssdSelect.value;
@@ -273,16 +264,15 @@ function getFilteredProducts() {
     if (f.quick === 'changed' && p.delta_oggi === 0) return false;
     if (f.quick === 'restock' && (!p.esposto || p.giacenza > 1)) return false;
 
-    const meta = p.meta || {};
-    const targets = meta.targets || [];
+    const targets = p.meta.targets || [];
     if (f.target === 'all_target' && targets.length === 0) return false;
     if (f.target === 'no_target' && targets.length > 0) return false;
     if (f.target && f.target !== 'all_target' && f.target !== 'no_target' && !targets.includes(f.target)) return false;
 
-    if (f.brand && meta.marchio !== f.brand) return false;
-    if (f.ram && meta.ram !== f.ram) return false;
-    if (f.ssd && meta.ssd !== f.ssd) return false;
-    if (f.gpuOnly === 'yes' && !meta.gpu_dedicata) return false;
+    if (f.brand && p.meta.marchio !== f.brand) return false;
+    if (f.ram && p.meta.ram !== f.ram) return false;
+    if (f.ssd && p.meta.ssd !== f.ssd) return false;
+    if (f.gpuOnly === 'yes' && !p.meta.gpu_dedicata) return false;
     if (maxP !== null && (p.prezzo === null || p.prezzo > maxP)) return false;
 
     return true;
@@ -312,15 +302,14 @@ function getFilteredProducts() {
 
 function renderCardHtml(p) {
   const expanded = state.expandedIds.has(p.id);
-  const meta = p.meta || {};
-  const targets = meta.targets || [];
+  const targets = p.meta.targets || [];
 
   const targetBadges = targets
     .map((key) => `<span class="badge badge--target">${escapeHtml(TARGET_LABELS[key] || key.toUpperCase())}</span>`)
     .join('');
 
-  const gpuBadge = meta.gpu_dedicata
-    ? `<span class="badge badge--gpu">GPU: ${escapeHtml(meta.gpu_dedicata)}</span>`
+  const gpuBadge = p.meta.gpu_dedicata
+    ? `<span class="badge badge--gpu">GPU: ${escapeHtml(p.meta.gpu_dedicata)}</span>`
     : '';
 
   const pimBadge = p.codice_mw
@@ -331,7 +320,7 @@ function renderCardHtml(p) {
     ? `<span class="badge badge--interactive" data-action="scan-ean" title="Modifica o riscansiona EAN">EAN: ${escapeHtml(p.ean)}</span>`
     : `<button type="button" class="badge badge--ean-add" data-action="scan-ean">📷 +EAN</button>`;
 
-  const hwChips = [meta.screen, meta.ram, meta.ssd]
+  const hwChips = [p.meta.screen, p.meta.ram, p.meta.ssd]
     .filter(Boolean)
     .map((chip) => `<span class="badge">${escapeHtml(chip)}</span>`)
     .join('');
@@ -520,6 +509,7 @@ function renderActiveReportTab() {
     return;
   }
 
+  // Report HP (OmniBook 5, OmniBook 7, OmniBook X, Altri HP con media prezzi semplice)
   const sectionsHtml = data.hp.sections
     .map((sec) => {
       const rows = sec.items.length
@@ -730,6 +720,7 @@ async function openBackupDialog() {
     }
   });
 
+  // Report tabs & copy
   document.getElementById('reportsModal').addEventListener('click', async (ev) => {
     const tabBtn = ev.target.closest('[data-report-tab]');
     if (tabBtn) {
@@ -746,6 +737,7 @@ async function openBackupDialog() {
     }
   });
 
+  // Customize: Theme switch & Paint Color Picker
   el.themeToggleBtn.addEventListener('click', () => {
     state.ui.theme = state.ui.theme === 'dark' ? 'light' : 'dark';
     applyUiPreferences();
@@ -769,9 +761,7 @@ async function openBackupDialog() {
   el.paintBox.addEventListener('pointermove', (ev) => {
     if (pickingColor) pickAtEvent(ev);
   });
-  el.paintBox.addEventListener('pointerup', () => {
-    pickingColor = false;
-  });
+  el.paintBox.addEventListener('pointerup', () => { pickingColor = false; });
 
   el.paintHue.addEventListener('input', (ev) => {
     setAccentFromHsv(Number(ev.target.value), state.ui.hsv.s, state.ui.hsv.v);
@@ -785,6 +775,7 @@ async function openBackupDialog() {
     btn.addEventListener('click', () => setAccentFromHex(btn.dataset.presetHex));
   });
 
+  // Dialog close
   document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
     btn.addEventListener('click', () => closeDialog(btn.dataset.closeDialog));
   });
@@ -798,6 +789,7 @@ async function openBackupDialog() {
     });
   });
 
+  // EAN form & photo
   document.getElementById('eanManualForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!state.activeProductId) return;
@@ -812,6 +804,7 @@ async function openBackupDialog() {
     if (file) await scanner.decodeImageFile(file);
   });
 
+  // Price form
   document.getElementById('editPriceForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!state.activeProductId) return;
@@ -829,11 +822,12 @@ async function openBackupDialog() {
     }
   });
 
+  // Note form
   document.getElementById('editNoteForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!state.activeProductId) return;
     try {
-      const updated = await apiRequest(`/api/note/${state.activeProductId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: el.noteTextarea.value }), }); patchSingleProduct(updated); closeDialog('editNoteModal'); showToast('Nota salvata'); } catch (err) { showToast(err.message); } });  document.getElementById('confirmDeleteBtn').addEventListener('click', async () => { const id = state.activeProductId; if (!id) return; try { await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
+      const updated = await apiRequest(`/api/note/${state.activeProductId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: el.noteTextarea.value }), }); patchSingleProduct(updated); closeDialog('editNoteModal'); showToast('Nota salvata'); } catch (err) { showToast(err.message); } });  // Delete confirm document.getElementById('confirmDeleteBtn').addEventListener('click', async () => { const id = state.activeProductId; if (!id) return; try { await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
       state.products = state.products.filter((p) => p.id !== id);
       closeDialog('deleteConfirmModal');
       renderList();
@@ -843,6 +837,7 @@ async function openBackupDialog() {
     }
   });
 
+  // New product
   document.getElementById('addProductForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const payload = Object.fromEntries(new FormData(ev.target).entries());
@@ -861,6 +856,7 @@ async function openBackupDialog() {
     }
   });
 
+  // Import CSV
   document.getElementById('importCsvForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const fileInput = document.getElementById('csvFileInput');
@@ -878,6 +874,7 @@ async function openBackupDialog() {
     }
   });
 
+  // Close day
   document.getElementById('closeDayForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const pin = document.getElementById('closeDayPin').value.trim();
