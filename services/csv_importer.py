@@ -61,7 +61,7 @@ def import_mediaworld_csv(raw_bytes: bytes) -> ImportSummary:
                     giacenza = 0
 
                 prezzo = parse_price(row.get("Prezzo EUR") or row.get("Prezzo"))
-                esp_raw = (row.get("Esposti") or "").strip().upper()
+                esp_raw = (row.get("Esposti") or row.get("Esposto") or "").strip().upper()
                 esposto_new = 1 if esp_raw in ("SI", "SÌ", "1", "TRUE", "YES") else 0
 
                 specs = {
@@ -85,7 +85,7 @@ def import_mediaworld_csv(raw_bytes: bytes) -> ImportSummary:
                 if existing:
                     merged_specs = parse_specs_json(existing["specifiche"])
                     merged_specs.update(specs)
-                    esposto_upd = esposto_new if esp_raw else int(existing["esposto"] or 0)
+                    esposto_upd = esposto_new if esp_raw in ("SI", "SÌ", "1", "TRUE", "YES") else int(existing["esposto"] or 0)
 
                     if prezzo is not None:
                         conn.execute(
@@ -123,8 +123,8 @@ def import_mediaworld_csv(raw_bytes: bytes) -> ImportSummary:
                 else:
                     conn.execute(
                         f"""
-                        INSERT INTO prodotti (codice_mw, ean, titolo, specifiche, {db.price_column}, giacenza, giacenza_base, esposto)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO prodotti (codice_mw, ean, titolo, specifiche, {db.price_column}, giacenza, giacenza_base, esposto, note)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')
                         """,
                         (
                             codice_mw, ean, titolo, json.dumps(specs, ensure_ascii=False),

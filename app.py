@@ -28,6 +28,7 @@ from services.auth import (
 )
 from services.catalog import normalize_ean, normalize_pim, parse_price, serialize_product
 from services.csv_importer import import_mediaworld_csv
+from services.reports import build_daily_reports
 
 LOGIN_HTML = """<!doctype html>
 <html lang="it">
@@ -35,12 +36,12 @@ LOGIN_HTML = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Login — droid-wms</title>
-  <link rel="stylesheet" href="/static/css/app.css?v=5.0.1">
+  <link rel="stylesheet" href="/static/css/app.css?v=6.0.0">
 </head>
 <body>
   <main class="login-shell">
     <section class="card">
-      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v5.0.1</span></h1>
+      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v6.0.0</span></h1>
       __ERROR__
       <form method="post" action="/login">
         <div class="mb-8">
@@ -127,17 +128,10 @@ async def action_login(request: Request) -> Response:
 
     clear_failed_logins(client_ip)
     resp = RedirectResponse(url="/", status_code=303)
-    cookie_kwargs = {
-        "httponly": True,
-        "samesite": "lax",
-    }
+    cookie_kwargs = {"httponly": True, "samesite": "lax"}
     if remember:
         cookie_kwargs["max_age"] = SETTINGS.remember_max_age
-    resp.set_cookie(
-        SETTINGS.session_cookie_name,
-        create_session_token(remember=remember),
-        **cookie_kwargs,
-    )
+    resp.set_cookie(SETTINGS.session_cookie_name, create_session_token(remember=remember), **cookie_kwargs)
     return resp
 
 
@@ -183,6 +177,7 @@ async def api_create_product(request: Request) -> JSONResponse:
         raise DomainError("EAN non valido (verifica 12/13 cifre e cifra di controllo)", 400)
 
     prezzo = parse_price(data.get("prezzo"))
+    note = str(data.get("note") or "")
     try:
         giacenza = max(0, int(data.get("giacenza") or 0))
     except (TypeError, ValueError) as exc:
@@ -195,6 +190,7 @@ async def api_create_product(request: Request) -> JSONResponse:
         titolo=titolo,
         prezzo=prezzo,
         giacenza=giacenza,
+        note=note,
     )
     return JSONResponse(serialize_product(row), status_code=201)
 
@@ -235,6 +231,12 @@ async def api_list_movements(request: Request) -> JSONResponse:
 
 
 @require_auth
+async def api_daily_reports(request: Request) -> JSONResponse:
+    sales_rows = await asyncio.to_thread(products_repo.get_today_sales_rows)
+    return JSONResponse(build_daily_reports(sales_rows))
+
+
+@require_auth
 async def api_update_esposto(request: Request) -> JSONResponse:
     pid = int(request.path_params["pid"])
     data = await _read_json(request)
@@ -260,6 +262,15 @@ async def api_update_ean(request: Request) -> JSONResponse:
         raise DomainError("EAN non valido: verifica le 12/13 cifre e la cifra di controllo", 400)
 
     row = await asyncio.to_thread(products_repo.set_ean, pid, ean)
+    return JSONResponse(serialize_product(row))
+
+
+@require_auth
+async def api_update_note(request: Request) -> JSONResponse:
+    pid = int(request.path_params["pid"])
+    data = await _read_json(request)
+    note = str(data.get("note") or "")
+    row = await asyncio.to_thread(products_repo.set_note, pid, note)
     return JSONResponse(serialize_product(row))
 
 
@@ -330,9 +341,11 @@ routes = [
     Route("/api/qty/{pid:int}", api_update_qty, methods=["POST"]),
     Route("/api/undo/{mid:int}", api_undo_movement, methods=["POST"]),
     Route("/api/movements", api_list_movements, methods=["GET"]),
+    Route("/api/reports", api_daily_reports, methods=["GET"]),
     Route("/api/esposto/{pid:int}", api_update_esposto, methods=["POST"]),
     Route("/api/price/{pid:int}", api_update_price, methods=["POST"]),
     Route("/api/ean/{pid:int}", api_update_ean, methods=["POST"]),
+    Route("/api/note/{pid:int}", api_update_note, methods=["POST"]),
     Route("/api/import-csv", api_import_csv, methods=["POST"]),
     Route("/api/backups", api_list_backups, methods=["GET"]),
     Route("/api/backups/{filename:str}", api_download_backup, methods=["GET"]),

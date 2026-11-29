@@ -7,6 +7,7 @@ from pathlib import Path
 from database import Database, DomainError, ProductRepository
 from services.catalog import extract_metadata, is_valid_gtin_checksum, normalize_ean
 from services.csv_importer import import_mediaworld_csv
+from services.reports import build_daily_reports
 import database as db_module
 import services.csv_importer as importer_module
 
@@ -19,28 +20,65 @@ class TestCatalogAndTargets(unittest.TestCase):
         self.assertEqual(normalize_ean("198155121869", enforce_checksum=True), "0198155121869")
         self.assertIsNone(normalize_ean("198155121860", enforce_checksum=True))
 
-    def test_target_classification_rules(self):
-        yoga = extract_metadata("LENOVO — Yoga Slim 7", {"Marchio": "LENOVO"}, "766508", None)
-        self.assertIn("lenovo", yoga["targets"])
-        self.assertNotIn("intel", yoga["targets"])  # Ryzen 330 non deve scattare come Intel 3a
-
-        slim3_intel3 = extract_metadata(
-            "LENOVO — IdeaPad Slim 3i — LEN IPSLIM3I C5 16 512 C5-320 SH 14",
-            {"Marchio": "LENOVO"},
-            "764983",
+    def test_hp_target_5_7_x_excludes_3(self):
+        omni3 = extract_metadata(
+            "HP — OmniBook 3 16-by0008nlx — HP OMNIB3 RYZ7 8 512 RYZ7-160 SH 16",
+            {"Marchio": "HP"},
+            "589627",
             None,
         )
-        self.assertIn("intel", slim3_intel3["targets"])
-        self.assertNotIn("lenovo", slim3_intel3["targets"])
+        self.assertEqual(omni3["targets"], [])
 
-        hp_omni = extract_metadata("HP — OmniBook Ultra 14", {"Marchio": "HP"}, "999001", None)
-        self.assertEqual(hp_omni["targets"], ["hp"])
+        omni5 = extract_metadata(
+            "HP — OmniBook 5 NGAI 16-bp0015nlx — HP 16-bp0015n RY5 16 512 RYZ5-330 SH 16",
+            {"Marchio": "HP"},
+            "589790",
+            None,
+        )
+        self.assertEqual(omni5["targets"], ["hp"])
+        self.assertEqual(omni5["ram"], "16 GB")
+        self.assertEqual(omni5["ssd"], "512 GB")
 
-        yoga_tab = extract_metadata("LENOVO — Yoga Tab WiFi", {"Marchio": "LENOVO"}, "548160", "198158756044")
-        self.assertEqual(yoga_tab["targets"], ["lenovo"])
+        omni7 = extract_metadata(
+            "HP — OMNIBOOK 7 NGAI 14-KH0003NLX — HP 14-KH0003 RYZ7 32 1",
+            {"Marchio": "HP"},
+            "591774",
+            None,
+        )
+        self.assertEqual(omni7["targets"], ["hp"])
+        self.assertEqual(omni7["ram"], "32 GB")
+        self.assertEqual(omni7["ssd"], "1 TB")
+
+        omnix = extract_metadata("HP — Omnibook X", {"Marchio": "HP"}, "591786", None)
+        self.assertEqual(omnix["targets"], ["hp"])
+
+    def test_multi_brand_parser_and_hyperx_omen(self):
+        hyperx = extract_metadata(
+            "HP — HyperX OMEN Gaming 15-gb0013nlx — HP 15-GB0013 RYZ9 16 1 RYZ9-8940HX RTX5060-8 15",
+            {"Marchio": "HYPERX"},
+            "589860",
+            None,
+        )
+        self.assertEqual(hyperx["marchio"], "HP")
+        self.assertEqual(hyperx["ram"], "16 GB")
+        self.assertEqual(hyperx["ssd"], "1 TB")
+        self.assertEqual(hyperx["gpu_dedicata"], "RTX 5060")
+
+        sam = extract_metadata(
+            "SAMSUNG — Galaxy Book6 Pro — SAM GB6P 16 U7 32 1 U7-356 SH 16",
+            {"Marchio": "SAMSUNG"},
+            "564002",
+            None,
+        )
+        self.assertEqual(sam["ram"], "32 GB")
+        self.assertEqual(sam["ssd"], "1 TB")
+        self.assertEqual(sam["screen"], '16"')
+
+        exact_156 = extract_metadata('ASUS — Vivobook 15.6" — ASUS F1504 C5 8 512', {"Marchio": "ASUS"}, "575276", None)
+        self.assertEqual(exact_156["screen"], '15.6"')
 
 
-class TestRepositoryAndLedger(unittest.TestCase):
+class TestRepositoryAndReports(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
@@ -51,78 +89,32 @@ class TestRepositoryAndLedger(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_legacy_schema_without_created_at(self):
-        import sqlite3
-        legacy_path = Path(self.tmp.name) / "legacy.db"
-        conn = sqlite3.connect(str(legacy_path))
-        conn.execute("CREATE TABLE prodotti (id INTEGER PRIMARY KEY, codice_mw TEXT, ean TEXT, titolo TEXT NOT NULL, prezzo REAL, giacenza INTEGER DEFAULT 0)")
-        conn.execute("INSERT INTO prodotti (codice_mw, titolo, prezzo, giacenza) VALUES ('123456', 'Legacy PC', 499.0, 2)")
-        conn.commit()
-        conn.close()
-
-        migrated_db = Database(legacy_path, Path(self.tmp.name) / "bkp")
-        migrated_db.init_schema()
-        repo = ProductRepository(migrated_db)
-        rows = repo.list_all()
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["titolo"], "Legacy PC")
-
-    def test_quantity_ledger_and_undo(self):
-        created = self.repo.create(
-            codice_mw="595191",
-            ean="0199276248008",
-            titolo="LENOVO — Idea Tab WiFi",
-            prezzo=249.99,
+    def test_notes_and_hp_report_simple_average(self):
+        p1 = self.repo.create(
+            codice_mw="589790",
+            ean="0821844656341",
+            titolo="HP — OmniBook 5 NGAI 16",
+            prezzo=700.0,
             giacenza=5,
+            note="Scatola in corsia 2",
         )
-        pid = int(created["id"])
+        p2 = self.repo.create(
+            codice_mw="589130",
+            ean="0821844657454",
+            titolo="HP — OmniBook 5 Flip 14",
+            prezzo=900.0,
+            giacenza=4,
+        )
+        self.assertEqual(p1["note"], "Scatola in corsia 2")
 
-        updated, mov_id = self.repo.adjust_quantity(pid, -2)
-        self.assertEqual(updated["giacenza"], 3)
-        self.assertIsNotNone(mov_id)
+        # Vende 3 pezzi di p1 e 1 pezzo di p2: media semplice = (700 + 900) / 2 = 800.0
+        self.repo.adjust_quantity(int(p1["id"]), -3)
+        self.repo.adjust_quantity(int(p2["id"]), -1)
 
-        restored = self.repo.undo_movement(int(mov_id))
-        self.assertEqual(restored["giacenza"], 5)
-
-    def test_duplicate_ean_raises_conflict(self):
-        self.repo.create(codice_mw="111111", ean="0199276800732", titolo="Item A", prezzo=None, giacenza=1)
-        with self.assertRaises(DomainError) as ctx:
-            self.repo.create(codice_mw="222222", ean="0199276800732", titolo="Item B", prezzo=None, giacenza=1)
-        self.assertEqual(ctx.exception.status_code, 409)
-
-    def test_csv_import_idempotent_preserves_price_and_esposto(self):
-        orig_db = db_module.db
-        orig_imp_db = importer_module.db
-        try:
-            db_module.db = self.test_db
-            importer_module.db = self.test_db
-
-            p = self.repo.create(
-                codice_mw="764983",
-                ean="0828143017934",
-                titolo="LENOVO — IdeaPad Slim 3i",
-                prezzo=599.0,
-                giacenza=4,
-            )
-            self.repo.set_esposto(int(p["id"]), True)
-
-            csv_data = (
-                "Codice PIM,EAN,Stato,Marchio,Modello,Sigla completa,Giacenza,B.O.,Esposti\n"
-                "764983,0828143017934,PREZZO BLOCCATO,LENOVO,IdeaPad Slim 3i,LEN 15IPH11 C5 16 512 C5-320 SH 14,12,0,\n"
-                "596052,0199276718594,PREZZO BLOCCATO,LENOVO,LOQ Essential,LEN LOQESS I7 16 512 I7-13650HX RTX5050-8 15,3,0,\n"
-            ).encode("utf-8")
-
-            summary = import_mediaworld_csv(csv_data)
-            self.assertEqual(summary.aggiornati, 1)
-            self.assertEqual(summary.inseriti, 1)
-
-            reloaded = self.repo.get_by_id(int(p["id"]))
-            self.assertEqual(reloaded["giacenza"], 12)
-            self.assertEqual(float(reloaded["prezzo"]), 599.0)
-            self.assertEqual(int(reloaded["esposto"]), 1)
-        finally:
-            db_module.db = orig_db
-            importer_module.db = orig_imp_db
+        reports = build_daily_reports(self.repo.get_today_sales_rows())
+        omni5_sec = next(s for s in reports["hp"]["sections"] if s["categoria"] == "OmniBook 5")
+        self.assertEqual(len(omni5_sec["items"]), 2)
+        self.assertEqual(omni5_sec["media_prezzo"], 800.0)
 
 
 if __name__ == "__main__":

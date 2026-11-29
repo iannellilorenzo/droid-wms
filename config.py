@@ -27,7 +27,10 @@ _load_dotenv(BASE_DIR / ".env")
 @dataclass(frozen=True)
 class Settings:
     app_title: str = "droid-wms"
-    version: str = "5.0.3"
+    version: str = "6.0.0"
+    promoter_name: str = "Lorenzo Iannelli"
+    store_name: str = "MediaWorld Bergamo 2, Orio al Serio"
+    shift_hours: str = "10:30 - 19:30"
     base_dir: Path = BASE_DIR
     static_dir: Path = BASE_DIR / "static"
     db_path: Path = Path(os.getenv("DB_PATH") or str(BASE_DIR / "inventario.db"))

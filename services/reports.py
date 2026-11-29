@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from config import SETTINGS
+from services.catalog import detect_canonical_brand, extract_metadata, get_hp_omnibook_bucket, parse_specs_json
+
+
+def _fmt_price(val: Any) -> str:
+    if val is None:
+        return "N/A"
+    return f"€ {float(val):.2f}".replace(".", ",")
+
+
+def _clean_model_label(row: dict[str, Any], brand: str) -> str:
+    specs = parse_specs_json(row.get("specifiche"))
+    modello = (specs.get("Modello") or "").strip()
+    if modello:
+        if brand and not modello.upper().startswith(brand):
+            return f"{brand.title() if brand != 'HP' else 'HP'} {modello}"
+        return modello
+    titolo = str(row.get("titolo") or "").strip()
+    first_part = titolo.split("—")[0].strip()
+    return first_part or titolo
+
+
+def build_daily_reports(sales_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    today_str = date.today().strftime("%d/%m/%Y")
+    header = (
+        f"Promoter: {SETTINGS.promoter_name}\n"
+        f"Punto Vendita: {SETTINGS.store_name}\n"
+        f"Data: {today_str} | Orario: {SETTINGS.shift_hours}"
+    )
+
+    lenovo_items: list[dict[str, Any]] = []
+    intel_items: list[dict[str, Any]] = []
+    hp_buckets: dict[str, list[dict[str, Any]]] = {
+        "OmniBook 5": [],
+        "OmniBook 7": [],
+        "OmniBook X": [],
+        "Altri HP": [],
+    }
+
+    for r in sales_rows:
+        specs = parse_specs_json(r.get("specifiche"))
+        titolo = str(r.get("titolo") or "")
+        pim = str(r.get("codice_mw") or "N/D")
+        ean = r.get("ean")
+        qty = int(r.get("qty_venduta") or 0)
+        if qty <= 0:
+            continue
+
+        prezzo = float(r["prezzo"]) if r.get("prezzo") is not None else None
+        meta = extract_metadata(titolo, specs, pim, ean)
+        brand = detect_canonical_brand(titolo, specs)
+        model_label = _clean_model_label(r, brand)
+        targets = meta.get("targets") or []
+
+        item = {
+            "modello": model_label,
+            "pim": pim,
+            "prezzo": prezzo,
+            "prezzo_fmt": _fmt_price(prezzo),
+            "quantita": qty,
+        }
+
+        if "lenovo" in targets:
+            lenovo_items.append(item)
+
+        if "intel" in targets:
+            intel_items.append(item)
+
+        if brand == "HP":
+            bucket = get_hp_omnibook_bucket(titolo, specs)
+            hp_buckets[bucket].append(item)
+
+    def format_promoter_text(title: str, items: list[dict[str, Any]]) -> str:
+        lines = [title, header, "-" * 34]
+        if not items:
+            lines.append("Nessuna vendita registrata oggi.")
+            return "\n".join(lines)
+        for it in items:
+            lines.append(
+                f"• {it['modello']}\n"
+                f"  PIM: {it['pim']} | Prezzo: {it['prezzo_fmt']} | Quantità: {it['quantita']}"
+            )
+        return "\n".join(lines)
+
+    hp_sections: list[dict[str, Any]] = []
+    hp_lines = ["REPORT VENDUTO HP", header, "-" * 34]
+    for section_name in ("OmniBook 5", "OmniBook 7", "OmniBook X", "Altri HP"):
+        sec_items = hp_buckets[section_name]
+        priced = [it["prezzo"] for it in sec_items if it["prezzo"] is not None]
+        # Media semplice dei prezzi sui modelli venduti: somma prezzi / numero modelli
+        avg_price = round(sum(priced) / len(priced), 2) if priced else None
+        avg_fmt = _fmt_price(avg_price)
+
+        hp_sections.append(
+            {
+                "categoria": section_name,
+                "items": sec_items,
+                "media_prezzo": avg_price,
+                "media_prezzo_fmt": avg_fmt,
+            }
+        )
+
+        hp_lines.append(f"\n[{section_name.upper()}]")
+        if not sec_items:
+            hp_lines.append("  Nessun modello venduto.")
+        else:
+            for it in sec_items:
+                hp_lines.append(f"  • {it['modello']} — {it['prezzo_fmt']} (Q.tà: {it['quantita']})")
+        hp_lines.append(f"  Media prezzo {section_name}: {avg_fmt}")
+
+    return {
+        "meta": {
+            "promoter": SETTINGS.promoter_name,
+            "store": SETTINGS.store_name,
+            "date": today_str,
+            "hours": SETTINGS.shift_hours,
+        },
+        "lenovo": {
+            "items": lenovo_items,
+            "text": format_promoter_text("REPORT VENDUTO LENOVO", lenovo_items),
+        },
+        "intel": {
+            "items": intel_items,
+            "text": format_promoter_text("REPORT VENDUTO INTEL 3ª SERIE", intel_items),
+        },
+        "hp": {
+            "sections": hp_sections,
+            "text": "\n".join(hp_lines),
+        },
+    }
