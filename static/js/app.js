@@ -54,7 +54,7 @@ const el = {
   noteTextarea: document.getElementById('noteTextarea'),
   deleteProductLabel: document.getElementById('deleteProductLabel'),
   backupList: document.getElementById('backupList'),
-  movementsList: document.getElementById('movementsList'),
+  
   reportContent: document.getElementById('reportContent'),
   themeToggleBtn: document.getElementById('themeToggleBtn'),
   paintBox: document.getElementById('paintBox'),
@@ -558,36 +558,6 @@ async function openReportsDialog() {
   }
 }
 
-async function openMovementsDialog() {
-  openDialog('movementsModal');
-  el.movementsList.innerHTML = '<div class="text-muted text-sm">Caricamento movimenti...</div>';
-  try {
-    const data = await apiRequest('/api/movements');
-    const list = data.movements || [];
-    if (!list.length) {
-      el.movementsList.innerHTML = '<div class="text-muted text-sm">Nessun movimento registrato oggi.</div>';
-      return;
-    }
-    el.movementsList.innerHTML = list
-      .map((m) => {
-        const cls = m.delta > 0 ? 'text-emerald' : 'text-rose';
-        const sign = m.delta > 0 ? `+${m.delta}` : `${m.delta}`;
-        return `
-          <div class="mov-row">
-            <div>
-              <strong>${escapeHtml(m.titolo_snapshot)}</strong><br>
-              <span class="text-muted">${escapeHtml(m.ora || '')} • ${m.giacenza_prima} →${m.giacenza_dopo} pz</span>
-            </div>
-            <strong class="${cls}">${sign}</strong>
-          </div>
-        `;
-      })
-      .join('');
-  } catch (err) {
-    el.movementsList.innerHTML = `<div class="text-amber text-sm">${escapeHtml(err.message)}</div>`;
-  }
-}
-
 async function openBackupDialog() {
   openDialog('backupModal');
   el.backupList.innerHTML = '<div class="text-muted text-sm">Caricamento backup...</div>';
@@ -702,7 +672,7 @@ async function openBackupDialog() {
         await openReportsDialog();
         break;
       case 'movements':
-        await openMovementsDialog();
+        state.filters.quick='changed';document.getElementById('quickFilter').value='changed';renderList();window.scrollTo({top:0,behavior:'smooth'});showToast('Filtro: variazioni di oggi');
         break;
       case 'customize':
         openDialog('customizeModal');
