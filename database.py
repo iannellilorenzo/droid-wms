@@ -40,6 +40,7 @@ class Database:
         self.db_path = db_path
         self.backup_dir = backup_dir
         self._price_col = "prezzo"
+        self._initialized = False
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -157,11 +158,18 @@ class Database:
         return backup_file
 
 
+    def ensure_initialized(self) -> None:
+        if not self._initialized:
+            self.init_schema()
+            self._initialized = True
+
+
 class ProductRepository:
     def __init__(self, database: Database) -> None:
         self.db = database
 
     def list_all(self) -> list[sqlite3.Row]:
+        self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             return conn.execute(
                 f"SELECT {self.db.select_cols} FROM prodotti ORDER BY esposto DESC, titolo ASC"
