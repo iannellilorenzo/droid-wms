@@ -24,7 +24,7 @@ const state = {
   locDraft: { tavolo: 2, lato: 'interna', posizione: 1 },
   selectedMapSlot: null,
   assignTargetSlot: null,
-  ui: { theme: 'dark', accent: '#38bdf8', espostoColor: null, deltaNegColor: null, deltaPosColor: '#c084fc', hsv: { h: 199, s: 0.77, v: 0.97 } },
+  ui: { theme: 'dark', activeTarget: 'accent', accent: '#38bdf8', esposto: '#34d399', neg: '#f472b6', pos: '#c084fc', hsv: { h: 199, s: 0.77, v: 0.97 } },
   filters: { search: '', sort: 'esposto', quick: 'all', target: '', brand: '', ram: '', ssd: '', gpuOnly: '', table: '', maxPrice: '' },
 };
 
@@ -102,32 +102,51 @@ function rgbToHsv(r, g, b) {
   return { h, s, v: max };
 }
 
+function getTargetColor(target = state.ui.activeTarget) {
+  return state.ui[target] || state.ui.accent;
+}
+
+function syncPickerToActiveTarget() {
+  const hex = getTargetColor();
+  const rgb = hexToRgb(hex);
+  if (rgb) state.ui.hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
+  if (el.paintHexInput) el.paintHexInput.value = hex.toUpperCase();
+  if (el.paintSwatch) el.paintSwatch.style.background = hex;
+  if (el.paintHue) el.paintHue.value = String(Math.round(state.ui.hsv.h));
+  document.querySelectorAll('[data-color-target]').forEach((btn) => {
+    btn.classList.toggle('tab-btn--active', btn.dataset.colorTarget === state.ui.activeTarget);
+  });
+  renderPaintCanvas();
+}
+
 function applyUiPreferences({ persist = true } = {}) {
   const root = document.documentElement;
   if (state.ui.theme === 'light') root.setAttribute('data-theme', 'light');
   else root.removeAttribute('data-theme');
   const rgb = hexToRgb(state.ui.accent);
   const fg = rgb && (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255 > 0.58 ? '#09090b' : '#ffffff';
-  const espCol = state.ui.espostoColor || state.ui.accent;
-  const negCol = state.ui.deltaNegColor || state.ui.accent;
-  const posCol = state.ui.deltaPosColor || '#c084fc';
   root.style.setProperty('--accent', state.ui.accent);
   root.style.setProperty('--accent-fg', fg);
-  root.style.setProperty('--esposto-color', espCol);
-  root.style.setProperty('--delta-neg-color', negCol);
-  root.style.setProperty('--delta-pos-color', posCol);
-  const cEsp = document.getElementById('colorEspostoInput');
-  const cNeg = document.getElementById('colorNegInput');
-  const cPos = document.getElementById('colorPosInput');
-  if (cEsp) cEsp.value = espCol;
-  if (cNeg) cNeg.value = negCol;
-  if (cPos) cPos.value = posCol;
+  root.style.setProperty('--esposto-color', state.ui.esposto);
+  root.style.setProperty('--delta-neg-color', state.ui.neg);
+  root.style.setProperty('--delta-pos-color', state.ui.pos);
+
   if (el.themeToggleBtn) el.themeToggleBtn.textContent = state.ui.theme === 'dark' ? '🌙 Tema Scuro (attivo)' : '☀️ Tema Chiaro (attivo)';
-  if (el.paintHexInput) el.paintHexInput.value = state.ui.accent.toUpperCase();
-  if (el.paintSwatch) el.paintSwatch.style.background = state.ui.accent;
+  const activeHex = getTargetColor();
+  if (el.paintHexInput) el.paintHexInput.value = activeHex.toUpperCase();
+  if (el.paintSwatch) el.paintSwatch.style.background = activeHex;
   if (el.paintHue) el.paintHue.value = String(Math.round(state.ui.hsv.h));
+
   if (persist) {
-    try { localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme: state.ui.theme, accent: state.ui.accent, espostoColor: state.ui.espostoColor, deltaNegColor: state.ui.deltaNegColor, deltaPosColor: state.ui.deltaPosColor })); } catch {}
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({
+        theme: state.ui.theme,
+        accent: state.ui.accent,
+        esposto: state.ui.esposto,
+        neg: state.ui.neg,
+        pos: state.ui.pos,
+      }));
+    } catch {}
   }
 }
 
@@ -154,7 +173,7 @@ function renderPaintCanvas() {
 function setAccentFromHsv(h, s, v) {
   state.ui.hsv = { h, s, v };
   const { r, g, b } = hsvToRgb(h, s, v);
-  state.ui.accent = rgbToHex(r, g, b);
+  state.ui[state.ui.activeTarget] = rgbToHex(r, g, b);
   applyUiPreferences();
   renderPaintCanvas();
 }
@@ -163,7 +182,7 @@ function setAccentFromHex(hex) {
   const norm = hex.startsWith('#') ? hex : `#${hex}`;
   const rgb = hexToRgb(norm);
   if (!rgb) return false;
-  state.ui.accent = norm.toLowerCase();
+  state.ui[state.ui.activeTarget] = norm.toLowerCase();
   state.ui.hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
   applyUiPreferences();
   renderPaintCanvas();
@@ -176,16 +195,13 @@ function initUiPreferences() {
     if (raw) {
       const saved = JSON.parse(raw);
       if (saved.theme === 'light' || saved.theme === 'dark') state.ui.theme = saved.theme;
-      if (saved.espostoColor) state.ui.espostoColor = saved.espostoColor;
-      if (saved.deltaNegColor) state.ui.deltaNegColor = saved.deltaNegColor;
-      if (saved.deltaPosColor) state.ui.deltaPosColor = saved.deltaPosColor;
-      if (saved.accent && hexToRgb(saved.accent)) {
-        state.ui.accent = saved.accent;
-        const rgb = hexToRgb(saved.accent);
-        state.ui.hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
-      }
+      if (saved.accent && hexToRgb(saved.accent)) state.ui.accent = saved.accent;
+      if (saved.esposto && hexToRgb(saved.esposto)) state.ui.esposto = saved.esposto;
+      if (saved.neg && hexToRgb(saved.neg)) state.ui.neg = saved.neg;
+      if (saved.pos && hexToRgb(saved.pos)) state.ui.pos = saved.pos;
     }
   } catch {}
+  syncPickerToActiveTarget();
   applyUiPreferences({ persist: false });
 }
 
@@ -226,6 +242,8 @@ function indexProduct(p) {
   const specText = Object.values(p.specs || {}).join(' ');
   const locText = p.tavolo ? `${getTableName(p.tavolo)} ${p.lato || ''} ${p.posizione || ''}` : '';
   p._search = `${p.titolo} ${p.codice_mw || ''} ${p.ean || ''} ${p.note || ''} ${specText} ${locText}`.toLowerCase();
+  p._searchWords = p._search.split(/[^a-z0-9àèéìòù]+/).filter(Boolean);
+  p._searchCompact = p._search.replace(/[^a-z0-9]/g, '');
   return p;
 }
 
@@ -244,7 +262,7 @@ const scanner = new BarcodeScanner({
 function openDialog(id) {
   const dlg = document.getElementById(id);
   if (dlg && !dlg.open) dlg.showModal();
-  if (id === 'customizeModal') renderPaintCanvas();
+  if (id === 'customizeModal') syncPickerToActiveTarget();
 }
 
 function closeDialog(id) {
@@ -287,7 +305,11 @@ function getFilteredProducts() {
   const maxP = f.maxPrice ? Number(f.maxPrice) : null;
 
   const filtered = state.products.filter((p) => {
-    if (terms.length && !terms.every((t) => p._search.includes(t))) return false;
+    if (terms.length && !terms.every((t) => {
+      if (t.length === 1) return p._searchWords.some((w) => w.startsWith(t));
+      const compact = t.replace(/[^a-z0-9]/g, '');
+      return p._search.includes(t) || (compact.length >= 2 && p._searchCompact.includes(compact));
+    })) return false;
     if (f.quick === 'esposti' && !p.esposto) return false;
     if (f.quick === 'non_esposti' && p.esposto) return false;
     if (f.quick === 'changed' && p.delta_oggi === 0) return false;
@@ -922,9 +944,18 @@ function bindEvents() {
   el.paintBox.addEventListener('pointermove', (ev) => { if (pickingColor) pickAtEvent(ev); });
   el.paintBox.addEventListener('pointerup', () => { pickingColor = false; });
   el.paintHue.addEventListener('input', (ev) => setAccentFromHsv(Number(ev.target.value), state.ui.hsv.s, state.ui.hsv.v));
-  document.getElementById('colorEspostoInput')?.addEventListener('input', (ev) => { state.ui.espostoColor = ev.target.value; applyUiPreferences(); });
-  document.getElementById('colorNegInput')?.addEventListener('input', (ev) => { state.ui.deltaNegColor = ev.target.value; applyUiPreferences(); });
-  document.getElementById('colorPosInput')?.addEventListener('input', (ev) => { state.ui.deltaPosColor = ev.target.value; applyUiPreferences(); });
+  document.querySelectorAll('[data-color-target]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.ui.activeTarget = btn.dataset.colorTarget;
+      syncPickerToActiveTarget();
+    });
+  });
+  document.getElementById('resetColorsBtn')?.addEventListener('click', () => {
+    Object.assign(state.ui, { accent: '#38bdf8', esposto: '#34d399', neg: '#f472b6', pos: '#c084fc' });
+    syncPickerToActiveTarget();
+    applyUiPreferences();
+    showToast('Colori ripristinati');
+  });
   el.paintHexInput.addEventListener('input', (ev) => setAccentFromHex(ev.target.value.trim()));
   document.querySelectorAll('[data-preset-hex]').forEach((btn) => btn.addEventListener('click', () => setAccentFromHex(btn.dataset.presetHex)));
 
