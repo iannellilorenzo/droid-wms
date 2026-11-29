@@ -1,4 +1,4 @@
-const CACHE_NAME = 'droid-wms-v6.0.3';
+const CACHE_NAME = 'droid-wms-v6.0.5';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

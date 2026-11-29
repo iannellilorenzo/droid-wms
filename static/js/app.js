@@ -143,8 +143,8 @@ function renderPaintCanvas() {
   const w = el.paintCanvas.width;
   const h = el.paintCanvas.height;
 
-  ctx.fillStyle = `hsl(${state.ui.hsv.h}, 100\%, 50\%)`; ctx.fillRect(0, 0, w, h);  const whiteGrad = ctx.createLinearGradient(0, 0, w, 0); whiteGrad.addColorStop(0, 'rgba(255,255,255,1)'); whiteGrad.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = whiteGrad; ctx.fillRect(0, 0, w, h);  const blackGrad = ctx.createLinearGradient(0, 0, 0, h); blackGrad.addColorStop(0, 'rgba(0,0,0,0)'); blackGrad.addColorStop(1, 'rgba(0,0,0,1)'); ctx.fillStyle = blackGrad; ctx.fillRect(0, 0, w, h);  el.paintCursor.style.left = `${state.ui.hsv.s * 100}%`;
-  el.paintCursor.style.top = `${(1 - state.ui.hsv.v) * 100}\%`; }  function setAccentFromHsv(h, s, v) { state.ui.hsv = { h, s, v }; const { r, g, b } = hsvToRgb(h, s, v); state.ui.accent = rgbToHex(r, g, b); applyUiPreferences(); renderPaintCanvas(); }  function setAccentFromHex(hex) { const norm = hex.startsWith('#') ? hex : `#${hex}`;
+  ctx.fillStyle = `hsl(${state.ui.hsv.h}, 100%, 50%)`; ctx.fillRect(0, 0, w, h);  const whiteGrad = ctx.createLinearGradient(0, 0, w, 0); whiteGrad.addColorStop(0, 'rgba(255,255,255,1)'); whiteGrad.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = whiteGrad; ctx.fillRect(0, 0, w, h);  const blackGrad = ctx.createLinearGradient(0, 0, 0, h); blackGrad.addColorStop(0, 'rgba(0,0,0,0)'); blackGrad.addColorStop(1, 'rgba(0,0,0,1)'); ctx.fillStyle = blackGrad; ctx.fillRect(0, 0, w, h);  el.paintCursor.style.left = `${state.ui.hsv.s * 100}%`;
+  el.paintCursor.style.top = `${(1 - state.ui.hsv.v) * 100}%`; }  function setAccentFromHsv(h, s, v) { state.ui.hsv = { h, s, v }; const { r, g, b } = hsvToRgb(h, s, v); state.ui.accent = rgbToHex(r, g, b); applyUiPreferences(); renderPaintCanvas(); }  function setAccentFromHex(hex) { const norm = hex.startsWith('#') ? hex : `#${hex}`;
   const rgb = hexToRgb(norm);
   if (!rgb) return false;
   state.ui.accent = norm.toLowerCase();
@@ -195,7 +195,7 @@ function escapeHtml(value) {
 
 function formatPrice(price) {
   if (price === null || price === undefined || Number.isNaN(Number(price))) return 'N/A';
-  return `€ ${Number(price).toFixed(2).replace('.', ',')}`; }  function indexProduct(p) { const specText = Object.values(p.specs \vert{}\vert{} {}).join(' '); p._search = `${p.titolo} ${p.codice_mw \vert{}\vert{} ''}${p.ean || ''} ${p.note \vert{}\vert{} ''}${specText}`.toLowerCase();
+  return `€ ${Number(price).toFixed(2).replace('.', ',')}`; }  function indexProduct(p) { const specText = Object.values(p.specs || {}).join(' '); p._search = `${p.titolo} ${p.codice_mw || ''}${p.ean || ''} ${p.note || ''}${specText}`.toLowerCase();
   return p;
 }
 
@@ -414,19 +414,19 @@ function patchSingleProduct(updated) {
   if (idx === -1) {
     state.products.unshift(indexed);
     populateDynamicFilters();
-    renderList();
+    try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
     return;
   }
 
   state.products[idx] = indexed;
-  const existingNode = el.list.querySelector(`article.card[data-id="${indexed.id}"]`); if (!existingNode) { renderList(); return; }  const tpl = document.createElement('template'); tpl.innerHTML = renderCardHtml(indexed).trim(); existingNode.replaceWith(tpl.content.firstElementChild); updateStatsSummary(); }  async function loadProducts() { const data = await apiRequest('/api/products'); state.products = (data.products \vert{}\vert{} []).map(indexProduct); populateDynamicFilters(); renderList(); }  async function saveProductEan(id, ean) { try { const updated = await apiRequest(`/api/ean/${id}`, {
+  const existingNode = el.list.querySelector(`article.card[data-id="${indexed.id}"]`); if (!existingNode) { try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; } return; }  const tpl = document.createElement('template'); tpl.innerHTML = renderCardHtml(indexed).trim(); existingNode.replaceWith(tpl.content.firstElementChild); updateStatsSummary(); }  async function loadProducts() { const data = await apiRequest('/api/products'); state.products = (data.products || []).map(indexProduct); populateDynamicFilters(); try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; } }  async function saveProductEan(id, ean) { try { const updated = await apiRequest(`/api/ean/${id}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ean }),
     });
     patchSingleProduct(updated);
     closeDialog('eanScanModal');
-    showToast(`EAN ${updated.ean} salvato!`); } catch (err) { showToast(err.message); } }  async function openEanModal(id) { const product = state.products.find((p) => p.id === id); if (!product) return;  state.activeProductId = id; el.eanProductLabel.textContent = product.titolo; el.eanManualInput.value = product.ean \vert{}\vert{} ''; el.eanCameraBox.classList.add('hidden'); el.eanScanStatus.classList.add('hidden'); openDialog('eanScanModal');  const started = await scanner.startLive(); el.eanCameraBox.classList.toggle('hidden', !started); }  async function handleOptimisticQty(product, delta) { if (delta < 0 && product.giacenza <= 0) return;  const snapshot = { ...product }; const optimistic = indexProduct({ ...product, giacenza: Math.max(0, product.giacenza + delta), delta_oggi: product.delta_oggi + delta, }); patchSingleProduct(optimistic);  try { const confirmed = await apiRequest(`/api/qty/${product.id}`, {
+    showToast(`EAN ${updated.ean} salvato!`); } catch (err) { showToast(err.message); } }  async function openEanModal(id) { const product = state.products.find((p) => p.id === id); if (!product) return;  state.activeProductId = id; el.eanProductLabel.textContent = product.titolo; el.eanManualInput.value = product.ean || ''; el.eanCameraBox.classList.add('hidden'); el.eanScanStatus.classList.add('hidden'); openDialog('eanScanModal');  const started = await scanner.startLive(); el.eanCameraBox.classList.toggle('hidden', !started); }  async function handleOptimisticQty(product, delta) { if (delta < 0 && product.giacenza <= 0) return;  const snapshot = { ...product }; const optimistic = indexProduct({ ...product, giacenza: Math.max(0, product.giacenza + delta), delta_oggi: product.delta_oggi + delta, }); patchSingleProduct(optimistic);  try { const confirmed = await apiRequest(`/api/qty/${product.id}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ delta }),
@@ -448,7 +448,7 @@ async function handleOptimisticEsposto(product) {
   patchSingleProduct(indexProduct({ ...product, esposto: nextState }));
 
   try {
-    const confirmed = await apiRequest(`/api/esposto/${product.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ esposto: nextState }), }); patchSingleProduct(confirmed); } catch (err) { patchSingleProduct(snapshot); showToast(err.message); } }  async function handleCardAction(action, id) { const product = state.products.find((p) => p.id === id); if (!product) return;  switch (action) { case 'inc': await handleOptimisticQty(product, 1); break; case 'dec': await handleOptimisticQty(product, -1); break; case 'toggle-esposto': await handleOptimisticEsposto(product); break; case 'edit-price': state.activeProductId = id; el.priceProductLabel.textContent = product.titolo; el.priceInput.value = product.prezzo !== null ? String(product.prezzo).replace('.', ',') : ''; openDialog('editPriceModal'); el.priceInput.focus(); el.priceInput.select(); break; case 'edit-note': state.activeProductId = id; el.noteProductLabel.textContent = product.titolo; el.noteTextarea.value = product.note \vert{}\vert{} ''; openDialog('editNoteModal'); el.noteTextarea.focus(); break; case 'scan-ean': await openEanModal(id); break; case 'copy-pim': if (navigator.clipboard && product.codice_mw) { await navigator.clipboard.writeText(product.codice_mw); showToast(`PIM ${product.codice_mw} copiato`);
+    const confirmed = await apiRequest(`/api/esposto/${product.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ esposto: nextState }), }); patchSingleProduct(confirmed); } catch (err) { patchSingleProduct(snapshot); showToast(err.message); } }  async function handleCardAction(action, id) { const product = state.products.find((p) => p.id === id); if (!product) return;  switch (action) { case 'inc': await handleOptimisticQty(product, 1); break; case 'dec': await handleOptimisticQty(product, -1); break; case 'toggle-esposto': await handleOptimisticEsposto(product); break; case 'edit-price': state.activeProductId = id; el.priceProductLabel.textContent = product.titolo; el.priceInput.value = product.prezzo !== null ? String(product.prezzo).replace('.', ',') : ''; openDialog('editPriceModal'); el.priceInput.focus(); el.priceInput.select(); break; case 'edit-note': state.activeProductId = id; el.noteProductLabel.textContent = product.titolo; el.noteTextarea.value = product.note || ''; openDialog('editNoteModal'); el.noteTextarea.focus(); break; case 'scan-ean': await openEanModal(id); break; case 'copy-pim': if (navigator.clipboard && product.codice_mw) { await navigator.clipboard.writeText(product.codice_mw); showToast(`PIM ${product.codice_mw} copiato`);
       }
       break;
     case 'toggle-specs':
@@ -629,7 +629,7 @@ async function openBackupDialog() {
 
   el.searchInput.addEventListener('input', (ev) => {
     state.filters.search = ev.target.value;
-    renderList();
+    try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
   });
 
   const filterBindings = [
@@ -647,7 +647,7 @@ async function openBackupDialog() {
     const node = document.getElementById(domId);
     node.addEventListener(node.tagName === 'INPUT' ? 'input' : 'change', (ev) => {
       state.filters[key] = ev.target.value;
-      renderList();
+      try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
     });
   }
 
@@ -667,7 +667,7 @@ async function openBackupDialog() {
     for (const [domId, key] of filterBindings) {
       document.getElementById(domId).value = state.filters[key];
     }
-    renderList();
+    try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
   });
 
   el.filterToggleBtn.addEventListener('click', () => {
@@ -830,7 +830,7 @@ async function openBackupDialog() {
       const updated = await apiRequest(`/api/note/${state.activeProductId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: el.noteTextarea.value }), }); patchSingleProduct(updated); closeDialog('editNoteModal'); showToast('Nota salvata'); } catch (err) { showToast(err.message); } });  // Delete confirm document.getElementById('confirmDeleteBtn').addEventListener('click', async () => { const id = state.activeProductId; if (!id) return; try { await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
       state.products = state.products.filter((p) => p.id !== id);
       closeDialog('deleteConfirmModal');
-      renderList();
+      try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
       showToast('Prodotto eliminato');
     } catch (err) {
       showToast(err.message);
