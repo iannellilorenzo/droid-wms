@@ -24,7 +24,7 @@ const state = {
   locDraft: { tavolo: 2, lato: 'interna', posizione: 1 },
   selectedMapSlot: null,
   assignTargetSlot: null,
-  ui: { theme: 'dark', accent: '#38bdf8', hsv: { h: 199, s: 0.77, v: 0.97 } },
+  ui: { theme: 'dark', accent: '#38bdf8', espostoColor: null, deltaNegColor: null, deltaPosColor: '#c084fc', hsv: { h: 199, s: 0.77, v: 0.97 } },
   filters: { search: '', sort: 'esposto', quick: 'all', target: '', brand: '', ram: '', ssd: '', gpuOnly: '', table: '', maxPrice: '' },
 };
 
@@ -108,14 +108,26 @@ function applyUiPreferences({ persist = true } = {}) {
   else root.removeAttribute('data-theme');
   const rgb = hexToRgb(state.ui.accent);
   const fg = rgb && (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255 > 0.58 ? '#09090b' : '#ffffff';
+  const espCol = state.ui.espostoColor || state.ui.accent;
+  const negCol = state.ui.deltaNegColor || state.ui.accent;
+  const posCol = state.ui.deltaPosColor || '#c084fc';
   root.style.setProperty('--accent', state.ui.accent);
   root.style.setProperty('--accent-fg', fg);
+  root.style.setProperty('--esposto-color', espCol);
+  root.style.setProperty('--delta-neg-color', negCol);
+  root.style.setProperty('--delta-pos-color', posCol);
+  const cEsp = document.getElementById('colorEspostoInput');
+  const cNeg = document.getElementById('colorNegInput');
+  const cPos = document.getElementById('colorPosInput');
+  if (cEsp) cEsp.value = espCol;
+  if (cNeg) cNeg.value = negCol;
+  if (cPos) cPos.value = posCol;
   if (el.themeToggleBtn) el.themeToggleBtn.textContent = state.ui.theme === 'dark' ? '🌙 Tema Scuro (attivo)' : '☀️ Tema Chiaro (attivo)';
   if (el.paintHexInput) el.paintHexInput.value = state.ui.accent.toUpperCase();
   if (el.paintSwatch) el.paintSwatch.style.background = state.ui.accent;
   if (el.paintHue) el.paintHue.value = String(Math.round(state.ui.hsv.h));
   if (persist) {
-    try { localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme: state.ui.theme, accent: state.ui.accent })); } catch {}
+    try { localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme: state.ui.theme, accent: state.ui.accent, espostoColor: state.ui.espostoColor, deltaNegColor: state.ui.deltaNegColor, deltaPosColor: state.ui.deltaPosColor })); } catch {}
   }
 }
 
@@ -164,6 +176,9 @@ function initUiPreferences() {
     if (raw) {
       const saved = JSON.parse(raw);
       if (saved.theme === 'light' || saved.theme === 'dark') state.ui.theme = saved.theme;
+      if (saved.espostoColor) state.ui.espostoColor = saved.espostoColor;
+      if (saved.deltaNegColor) state.ui.deltaNegColor = saved.deltaNegColor;
+      if (saved.deltaPosColor) state.ui.deltaPosColor = saved.deltaPosColor;
       if (saved.accent && hexToRgb(saved.accent)) {
         state.ui.accent = saved.accent;
         const rgb = hexToRgb(saved.accent);
@@ -393,10 +408,9 @@ function renderStoreMap(filteredItems) {
     let html = `<div class="map-leds-row" title="Fila ${side}">`;
     for (let pos = 1; pos <= 8; pos++) {
       const prod = slotMap.get(`${tableId}:${side}:${pos}`);
-      const isLit = prod && (!hasActiveFilter || matchingIds.has(prod.id));
-      const isFilledDim = prod && hasActiveFilter && !matchingIds.has(prod.id);
+      const ledColor = !prod ? '' : (!hasActiveFilter ? 'map-led--blue' : (matchingIds.has(prod.id) ? 'map-led--green' : 'map-led--red'));
       const isSel = state.selectedMapSlot && state.selectedMapSlot.tavolo === tableId && state.selectedMapSlot.lato === side && state.selectedMapSlot.posizione === pos;
-      const cls = ['map-led', isLit ? 'map-led--lit' : '', isFilledDim ? 'map-led--filled' : '', isSel ? 'map-led--selected' : ''].filter(Boolean).join(' ');
+      const cls = ['map-led', ledColor, isSel ? 'map-led--selected' : ''].filter(Boolean).join(' ');
       html += `<button type="button" class="${cls}" data-map-slot="${tableId}:${side}:${pos}" aria-label="${getTableName(tableId)} ${side} ${pos}"></button>`;
     }
     return html + '</div>';
@@ -908,6 +922,9 @@ function bindEvents() {
   el.paintBox.addEventListener('pointermove', (ev) => { if (pickingColor) pickAtEvent(ev); });
   el.paintBox.addEventListener('pointerup', () => { pickingColor = false; });
   el.paintHue.addEventListener('input', (ev) => setAccentFromHsv(Number(ev.target.value), state.ui.hsv.s, state.ui.hsv.v));
+  document.getElementById('colorEspostoInput')?.addEventListener('input', (ev) => { state.ui.espostoColor = ev.target.value; applyUiPreferences(); });
+  document.getElementById('colorNegInput')?.addEventListener('input', (ev) => { state.ui.deltaNegColor = ev.target.value; applyUiPreferences(); });
+  document.getElementById('colorPosInput')?.addEventListener('input', (ev) => { state.ui.deltaPosColor = ev.target.value; applyUiPreferences(); });
   el.paintHexInput.addEventListener('input', (ev) => setAccentFromHex(ev.target.value.trim()));
   document.querySelectorAll('[data-preset-hex]').forEach((btn) => btn.addEventListener('click', () => setAccentFromHex(btn.dataset.presetHex)));
 

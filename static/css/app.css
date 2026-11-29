@@ -51,6 +51,9 @@
     --accent-fg: #04131c;
     --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
     --accent-border: color-mix(in srgb, var(--accent) 46%, transparent);
+    --esposto-color: var(--accent);
+    --delta-neg-color: var(--accent);
+    --delta-pos-color: #c084fc;
 
     --emerald-fg: #34d399;
     --emerald-bg: rgba(16, 185, 129, 0.18);
@@ -305,7 +308,7 @@
   }
 
   .card--esposto {
-    border-left: 3px solid var(--emerald-fg);
+    border-left: 3px solid var(--esposto-color);
   }
 
   .card__top {
@@ -382,9 +385,9 @@
   }
 
   .badge--target {
-    background: var(--emerald-bg);
-    color: var(--emerald-fg);
-    border-color: var(--emerald-border);
+    background: color-mix(in srgb, var(--esposto-color) 16%, transparent);
+    color: var(--esposto-color);
+    border-color: color-mix(in srgb, var(--esposto-color) 45%, transparent);
     font-weight: 700;
     letter-spacing: 0.25px;
   }
@@ -426,9 +429,9 @@
   }
 
   .esposto-pill--active {
-    background: var(--emerald-bg);
-    color: var(--emerald-fg);
-    border-color: var(--emerald-border);
+    background: color-mix(in srgb, var(--esposto-color) 18%, transparent);
+    color: var(--esposto-color);
+    border-color: color-mix(in srgb, var(--esposto-color) 48%, transparent);
   }
 
   .stepper {
@@ -463,13 +466,15 @@
   }
 
   .delta-pill--pos {
-    background: var(--emerald-bg);
-    color: var(--emerald-fg);
+    background: color-mix(in srgb, var(--delta-pos-color) 18%, transparent);
+    color: var(--delta-pos-color);
+    border: 1px solid color-mix(in srgb, var(--delta-pos-color) 42%, transparent);
   }
 
   .delta-pill--neg {
-    background: var(--rose-bg);
-    color: var(--rose-fg);
+    background: color-mix(in srgb, var(--delta-neg-color) 18%, transparent);
+    color: var(--delta-neg-color);
+    border: 1px solid color-mix(in srgb, var(--delta-neg-color) 42%, transparent);
   }
 
   .card__specs {
@@ -1008,15 +1013,22 @@
   transition: transform 0.1s ease, box-shadow 0.15s ease;
 }
 
-.map-led--filled {
-  background: var(--text-muted);
-  border-color: var(--text-secondary);
+.map-led--blue {
+  background: #38bdf8;
+  border-color: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.75);
 }
 
-.map-led--lit {
-  background: var(--accent);
-  border-color: var(--accent);
-  box-shadow: 0 0 9px var(--accent);
+.map-led--green {
+  background: #10b981;
+  border-color: #10b981;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.9);
+}
+
+.map-led--red {
+  background: #f43f5e;
+  border-color: #f43f5e;
+  box-shadow: 0 0 7px rgba(244, 63, 94, 0.65);
 }
 
 .map-led--selected {
