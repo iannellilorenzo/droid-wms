@@ -827,7 +827,8 @@ async function openBackupDialog() {
     ev.preventDefault();
     if (!state.activeProductId) return;
     try {
-      const updated = await apiRequest(`/api/note/${state.activeProductId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: el.noteTextarea.value }), }); patchSingleProduct(updated); closeDialog('editNoteModal'); showToast('Nota salvata'); } catch (err) { showToast(err.message); } });  // Delete confirm document.getElementById('confirmDeleteBtn').addEventListener('click', async () => { const id = state.activeProductId; if (!id) return; try { await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
+      const updated = await apiRequest(`/api/note/${state.activeProductId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: el.noteTextarea.value }), }); patchSingleProduct(updated); closeDialog('editNoteModal'); showToast('Nota salvata'); } catch (err) { showToast(err.message); } });  // Delete confirm
+  document.getElementById('confirmDeleteBtn').addEventListener('click', async () => { const id = state.activeProductId; if (!id) return; try { await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
       state.products = state.products.filter((p) => p.id !== id);
       closeDialog('deleteConfirmModal');
       try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
