@@ -1,41 +1,41 @@
 import { apiRequest } from './api.js';
 import { BarcodeScanner } from './scanner.js';
 
-const TARGET_LABELS = {
-  lenovo: 'TARGET LENOVO',
-  hp: 'TARGET HP',
-  intel: 'TARGET INTEL 3ª',
-};
-
+const TARGET_LABELS = { lenovo: 'TARGET LENOVO', hp: 'TARGET HP', intel: 'TARGET INTEL 3ª' };
 const THEME_STORAGE_KEY = 'droid_wms_ui_prefs_v1';
+const DEFAULT_TAVOLI = [
+  { id: 1, nome: 'Bancali' },
+  { id: 2, nome: 'Professionali' },
+  { id: 3, nome: 'Ultraportabilità' },
+  { id: 4, nome: 'Gaming' },
+  { id: 5, nome: 'Scuola e Tempo Libero 1' },
+  { id: 6, nome: 'Scuola e Tempo Libero 2' },
+];
 
 const state = {
   products: [],
+  tavoli: [...DEFAULT_TAVOLI],
+  viewMode: 'list',
   expandedIds: new Set(),
   activeProductId: null,
   lastMovementId: null,
   reportData: null,
   activeReportTab: 'lenovo',
-  ui: {
-    theme: 'dark',
-    accent: '#38bdf8',
-    hsv: { h: 199, s: 0.77, v: 0.97 },
-  },
-  filters: {
-    search: '',
-    sort: 'esposto',
-    quick: 'all',
-    target: '',
-    brand: '',
-    ram: '',
-    ssd: '',
-    gpuOnly: '',
-    maxPrice: '',
-  },
+  locDraft: { tavolo: 2, lato: 'interna', posizione: 1 },
+  selectedMapSlot: null,
+  assignTargetSlot: null,
+  ui: { theme: 'dark', accent: '#38bdf8', hsv: { h: 199, s: 0.77, v: 0.97 } },
+  filters: { search: '', sort: 'esposto', quick: 'all', target: '', brand: '', ram: '', ssd: '', gpuOnly: '', table: '', maxPrice: '' },
 };
 
 const el = {
   list: document.getElementById('productList'),
+  mapView: document.getElementById('storeMapView'),
+  mapRowTop: document.getElementById('mapRowTop'),
+  mapRowBottom: document.getElementById('mapRowBottom'),
+  mapInspector: document.getElementById('mapInspector'),
+  viewListBtn: document.getElementById('viewListBtn'),
+  viewMapBtn: document.getElementById('viewMapBtn'),
   stats: document.getElementById('statsText'),
   searchInput: document.getElementById('searchInput'),
   filterDrawer: document.getElementById('filterDrawer'),
@@ -54,7 +54,6 @@ const el = {
   noteTextarea: document.getElementById('noteTextarea'),
   deleteProductLabel: document.getElementById('deleteProductLabel'),
   backupList: document.getElementById('backupList'),
-  
   reportContent: document.getElementById('reportContent'),
   themeToggleBtn: document.getElementById('themeToggleBtn'),
   paintBox: document.getElementById('paintBox'),
@@ -65,7 +64,6 @@ const el = {
   paintSwatch: document.getElementById('paintSwatch'),
 };
 
-/* ---------- Theme & Paint Color Picker ---------- */
 function hexToRgb(hex) {
   const clean = hex.replace('#', '');
   if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
@@ -93,58 +91,64 @@ function hsvToRgb(h, s, v) {
 
 function rgbToHsv(r, g, b) {
   r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b);
-  const d = max - min;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
   let h = 0;
   const s = max === 0 ? 0 : d / max;
-  const v = max;
   if (d !== 0) {
     if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
     else if (max === g) h = ((b - r) / d + 2) * 60;
     else h = ((r - g) / d + 4) * 60;
   }
-  return { h, s, v };
-}
-
-function computeContrastForeground(hex) {
-  const rgb = hexToRgb(hex);
-  if (!rgb) return '#04131c';
-  const luminance = (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255;
-  return luminance > 0.58 ? '#09090b' : '#ffffff';
+  return { h, s, v: max };
 }
 
 function applyUiPreferences({ persist = true } = {}) {
   const root = document.documentElement;
-  if (state.ui.theme === 'light') {
-    root.setAttribute('data-theme', 'light');
-  } else {
-    root.removeAttribute('data-theme');
-  }
+  if (state.ui.theme === 'light') root.setAttribute('data-theme', 'light');
+  else root.removeAttribute('data-theme');
+  const rgb = hexToRgb(state.ui.accent);
+  const fg = rgb && (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255 > 0.58 ? '#09090b' : '#ffffff';
   root.style.setProperty('--accent', state.ui.accent);
-  root.style.setProperty('--accent-fg', computeContrastForeground(state.ui.accent));
-
-  if (el.themeToggleBtn) {
-    el.themeToggleBtn.textContent = state.ui.theme === 'dark' ? '🌙 Tema Scuro (attivo)' : '☀️ Tema Chiaro (attivo)';
-  }
+  root.style.setProperty('--accent-fg', fg);
+  if (el.themeToggleBtn) el.themeToggleBtn.textContent = state.ui.theme === 'dark' ? '🌙 Tema Scuro (attivo)' : '☀️ Tema Chiaro (attivo)';
   if (el.paintHexInput) el.paintHexInput.value = state.ui.accent.toUpperCase();
   if (el.paintSwatch) el.paintSwatch.style.background = state.ui.accent;
   if (el.paintHue) el.paintHue.value = String(Math.round(state.ui.hsv.h));
-
   if (persist) {
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme: state.ui.theme, accent: state.ui.accent }));
-    } catch {}
+    try { localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme: state.ui.theme, accent: state.ui.accent })); } catch {}
   }
 }
 
 function renderPaintCanvas() {
   if (!el.paintCanvas) return;
   const ctx = el.paintCanvas.getContext('2d');
-  const w = el.paintCanvas.width;
-  const h = el.paintCanvas.height;
+  const w = el.paintCanvas.width, h = el.paintCanvas.height;
+  ctx.fillStyle = `hsl(${state.ui.hsv.h}, 100%, 50%)`;
+  ctx.fillRect(0, 0, w, h);
+  const wg = ctx.createLinearGradient(0, 0, w, 0);
+  wg.addColorStop(0, 'rgba(255,255,255,1)');
+  wg.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = wg;
+  ctx.fillRect(0, 0, w, h);
+  const bg = ctx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, 'rgba(0,0,0,0)');
+  bg.addColorStop(1, 'rgba(0,0,0,1)');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+  el.paintCursor.style.left = `${state.ui.hsv.s * 100}%`;
+  el.paintCursor.style.top = `${(1 - state.ui.hsv.v) * 100}%`;
+}
 
-  ctx.fillStyle = `hsl(${state.ui.hsv.h}, 100%, 50%)`; ctx.fillRect(0, 0, w, h);  const whiteGrad = ctx.createLinearGradient(0, 0, w, 0); whiteGrad.addColorStop(0, 'rgba(255,255,255,1)'); whiteGrad.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = whiteGrad; ctx.fillRect(0, 0, w, h);  const blackGrad = ctx.createLinearGradient(0, 0, 0, h); blackGrad.addColorStop(0, 'rgba(0,0,0,0)'); blackGrad.addColorStop(1, 'rgba(0,0,0,1)'); ctx.fillStyle = blackGrad; ctx.fillRect(0, 0, w, h);  el.paintCursor.style.left = `${state.ui.hsv.s * 100}%`;
-  el.paintCursor.style.top = `${(1 - state.ui.hsv.v) * 100}%`; }  function setAccentFromHsv(h, s, v) { state.ui.hsv = { h, s, v }; const { r, g, b } = hsvToRgb(h, s, v); state.ui.accent = rgbToHex(r, g, b); applyUiPreferences(); renderPaintCanvas(); }  function setAccentFromHex(hex) { const norm = hex.startsWith('#') ? hex : `#${hex}`;
+function setAccentFromHsv(h, s, v) {
+  state.ui.hsv = { h, s, v };
+  const { r, g, b } = hsvToRgb(h, s, v);
+  state.ui.accent = rgbToHex(r, g, b);
+  applyUiPreferences();
+  renderPaintCanvas();
+}
+
+function setAccentFromHex(hex) {
+  const norm = hex.startsWith('#') ? hex : `#${hex}`;
   const rgb = hexToRgb(norm);
   if (!rgb) return false;
   state.ui.accent = norm.toLowerCase();
@@ -170,14 +174,12 @@ function initUiPreferences() {
   applyUiPreferences({ persist: false });
 }
 
-/* ---------- Helpers ---------- */
 let toastTimer = null;
 function showToast(message, { undoMovementId = null } = {}) {
   el.toastText.textContent = message;
   state.lastMovementId = undoMovementId;
   el.toastUndoBtn.classList.toggle('hidden', !undoMovementId);
   el.toast.classList.add('toast--visible');
-
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.toast.classList.remove('toast--visible');
@@ -186,16 +188,29 @@ function showToast(message, { undoMovementId = null } = {}) {
 }
 
 function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function formatPrice(price) {
   if (price === null || price === undefined || Number.isNaN(Number(price))) return 'N/A';
-  return `€ ${Number(price).toFixed(2).replace('.', ',')}`; }  function indexProduct(p) { const specText = Object.values(p.specs || {}).join(' '); p._search = `${p.titolo} ${p.codice_mw || ''}${p.ean || ''} ${p.note || ''}${specText}`.toLowerCase();
+  return `€ ${Number(price).toFixed(2).replace('.', ',')}`;
+}
+
+function getTableName(id) {
+  const t = state.tavoli.find((x) => x.id === Number(id));
+  return t ? t.nome : `Tavolo ${id}`;
+}
+
+function formatLocationShort(p) {
+  if (!p.tavolo || !p.lato || !p.posizione) return "Dov'è";
+  const side = p.lato === 'interna' ? 'Int' : 'Est';
+  return `${getTableName(p.tavolo)} • ${side} ${p.posizione}`;
+}
+
+function indexProduct(p) {
+  const specText = Object.values(p.specs || {}).join(' ');
+  const locText = p.tavolo ? `${getTableName(p.tavolo)} ${p.lato || ''} ${p.posizione || ''}` : '';
+  p._search = `${p.titolo} ${p.codice_mw || ''} ${p.ean || ''} ${p.note || ''} ${specText} ${locText}`.toLowerCase();
   return p;
 }
 
@@ -207,9 +222,7 @@ const scanner = new BarcodeScanner({
   },
   onDetected: async (ean) => {
     el.eanManualInput.value = ean;
-    if (state.activeProductId) {
-      await saveProductEan(state.activeProductId, ean);
-    }
+    if (state.activeProductId) await saveProductEan(state.activeProductId, ean);
   },
 });
 
@@ -229,32 +242,33 @@ function populateDynamicFilters() {
   const brands = [...new Set(state.products.map((p) => p.meta.marchio).filter(Boolean))].sort();
   const brandSelect = document.getElementById('fBrand');
   const curBrand = brandSelect.value;
-  brandSelect.innerHTML = '<option value="">Tutti i marchi</option>' +
-    brands.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
+  brandSelect.innerHTML = '<option value="">Tutti i marchi</option>' + brands.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
   brandSelect.value = brands.includes(curBrand) ? curBrand : '';
 
   const ramOrder = ['4 GB', '8 GB', '12 GB', '16 GB', '24 GB', '32 GB', '64 GB'];
-  const rams = [...new Set(state.products.map((p) => p.meta.ram).filter(Boolean))]
-    .sort((a, b) => ramOrder.indexOf(a) - ramOrder.indexOf(b));
+  const rams = [...new Set(state.products.map((p) => p.meta.ram).filter(Boolean))].sort((a, b) => ramOrder.indexOf(a) - ramOrder.indexOf(b));
   const ramSelect = document.getElementById('fRam');
   const curRam = ramSelect.value;
-  ramSelect.innerHTML = '<option value="">Tutte</option>' +
-    rams.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');
+  ramSelect.innerHTML = '<option value="">Tutte</option>' + rams.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');
   ramSelect.value = rams.includes(curRam) ? curRam : '';
 
   const ssdOrder = ['64 GB', '128 GB', '256 GB', '512 GB', '1 TB', '2 TB'];
-  const ssds = [...new Set(state.products.map((p) => p.meta.ssd).filter(Boolean))]
-    .sort((a, b) => ssdOrder.indexOf(a) - ssdOrder.indexOf(b));
+  const ssds = [...new Set(state.products.map((p) => p.meta.ssd).filter(Boolean))].sort((a, b) => ssdOrder.indexOf(a) - ssdOrder.indexOf(b));
   const ssdSelect = document.getElementById('fSsd');
   const curSsd = ssdSelect.value;
-  ssdSelect.innerHTML = '<option value="">Tutte</option>' +
-    ssds.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+  ssdSelect.innerHTML = '<option value="">Tutte</option>' + ssds.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
   ssdSelect.value = ssds.includes(curSsd) ? curSsd : '';
+
+  const tableSelect = document.getElementById('fTable');
+  const curTable = tableSelect.value;
+  tableSelect.innerHTML = '<option value="">Tutti i tavoli</option><option value="unassigned">Esposti senza tavolo</option>' +
+    state.tavoli.map((t) => `<option value="${t.id}">${escapeHtml(t.nome)}</option>`).join('');
+  tableSelect.value = curTable;
 }
 
 function getFilteredProducts() {
   const f = state.filters;
-  const terms = f.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = f.search.trim().toLowerCase().split(' ').filter(Boolean);
   const maxP = f.maxPrice ? Number(f.maxPrice) : null;
 
   const filtered = state.products.filter((p) => {
@@ -273,110 +287,75 @@ function getFilteredProducts() {
     if (f.ram && p.meta.ram !== f.ram) return false;
     if (f.ssd && p.meta.ssd !== f.ssd) return false;
     if (f.gpuOnly === 'yes' && !p.meta.gpu_dedicata) return false;
+    if (f.table === 'unassigned' && (!p.esposto || p.tavolo)) return false;
+    if (f.table && f.table !== 'unassigned' && String(p.tavolo || '') !== f.table) return false;
     if (maxP !== null && (p.prezzo === null || p.prezzo > maxP)) return false;
-
     return true;
   });
 
   filtered.sort((a, b) => {
     switch (f.sort) {
-      case 'price_asc':
-        return (a.prezzo ?? 999999) - (b.prezzo ?? 999999);
-      case 'price_desc':
-        return (b.prezzo ?? -1) - (a.prezzo ?? -1);
-      case 'qty_desc':
-        return b.giacenza - a.giacenza;
-      case 'qty_asc':
-        return a.giacenza - b.giacenza;
-      case 'name_asc':
-        return a.titolo.localeCompare(b.titolo, 'it');
+      case 'price_asc': return (a.prezzo ?? 999999) - (b.prezzo ?? 999999);
+      case 'price_desc': return (b.prezzo ?? -1) - (a.prezzo ?? -1);
+      case 'qty_desc': return b.giacenza - a.giacenza;
+      case 'qty_asc': return a.giacenza - b.giacenza;
+      case 'name_asc': return a.titolo.localeCompare(b.titolo, 'it');
       case 'esposto':
       default:
         if (a.esposto !== b.esposto) return a.esposto ? -1 : 1;
         return a.titolo.localeCompare(b.titolo, 'it');
     }
   });
-
   return filtered;
 }
 
 function renderCardHtml(p) {
   const expanded = state.expandedIds.has(p.id);
   const targets = p.meta.targets || [];
-
-  const targetBadges = targets
-    .map((key) => `<span class="badge badge--target">${escapeHtml(TARGET_LABELS[key] || key.toUpperCase())}</span>`)
-    .join('');
-
-  const gpuBadge = p.meta.gpu_dedicata
-    ? `<span class="badge badge--gpu">GPU: ${escapeHtml(p.meta.gpu_dedicata)}</span>`
-    : '';
-
-  const pimBadge = p.codice_mw
-    ? `<span class="badge badge--interactive" data-action="copy-pim">PIM: ${escapeHtml(p.codice_mw)}</span>`
-    : '';
-
+  const targetBadges = targets.map((key) => `<span class="badge badge--target">${escapeHtml(TARGET_LABELS[key] || key.toUpperCase())}</span>`).join('');
+  const gpuBadge = p.meta.gpu_dedicata ? `<span class="badge badge--gpu">GPU: ${escapeHtml(p.meta.gpu_dedicata)}</span>` : '';
+  const pimBadge = p.codice_mw ? `<span class="badge badge--interactive" data-action="copy-pim">PIM: ${escapeHtml(p.codice_mw)}</span>` : '';
   const eanBadge = p.ean
-    ? `<span class="badge badge--interactive" data-action="scan-ean" title="Modifica o riscansiona EAN">EAN: ${escapeHtml(p.ean)}</span>`
+    ? `<span class="badge badge--interactive" data-action="scan-ean">EAN: ${escapeHtml(p.ean)}</span>`
     : `<button type="button" class="badge badge--ean-add" data-action="scan-ean">📷 +EAN</button>`;
-
-  const hwChips = [p.meta.screen, p.meta.ram, p.meta.ssd]
-    .filter(Boolean)
-    .map((chip) => `<span class="badge">${escapeHtml(chip)}</span>`)
-    .join('');
-
-  const noteBanner = p.note
-    ? `<div class="card__note-banner" data-action="edit-note"><span>📝 ${escapeHtml(p.note)}</span><span>Modifica</span></div>`
-    : '';
-
-  const deltaHtml = p.delta_oggi !== 0
-    ? `<span class="delta-pill ${p.delta_oggi > 0 ? 'delta-pill--pos' : 'delta-pill--neg'}">${p.delta_oggi > 0 ? '+' : ''}${p.delta_oggi}</span>`
-    : '';
+  const hwChips = [p.meta.screen, p.meta.ram, p.meta.ssd].filter(Boolean).map((c) => `<span class="badge">${escapeHtml(c)}</span>`).join('');
+  const noteBanner = p.note ? `<div class="card__note-banner" data-action="edit-note"><span>📝 ${escapeHtml(p.note)}</span><span>Modifica</span></div>` : '';
+  const deltaHtml = p.delta_oggi !== 0 ? `<span class="delta-pill ${p.delta_oggi > 0 ? 'delta-pill--pos' : 'delta-pill--neg'}">${p.delta_oggi > 0 ? '+' : ''}${p.delta_oggi}</span>` : '';
+  const hasLoc = Boolean(p.tavolo && p.lato && p.posizione);
 
   let specsDrawer = '';
   if (expanded) {
     const entries = Object.entries(p.specs || {});
     specsDrawer = `
       <div class="card__specs">
-        <div class="spec-grid">
-          ${entries.map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</div>`).join('')}
-        </div>
+        <div class="spec-grid">${entries.map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</div>`).join('')}</div>
         <div class="grid-2">
           <button type="button" class="btn btn--secondary btn--full" data-action="edit-note">📝 Note prodotto</button>
           <button type="button" class="btn btn--danger btn--full" data-action="delete">Elimina</button>
         </div>
-      </div>
-    `;
+      </div>`;
   }
 
   return `
     <article class="card ${p.esposto ? 'card--esposto' : ''}" data-id="${p.id}">
       <div class="card__top">
         <h2 class="card__title">${escapeHtml(p.titolo)}</h2>
-        <button type="button" class="card__price ${p.prezzo === null ? 'card__price--na' : ''}" data-action="edit-price">
-          ${formatPrice(p.prezzo)}
+        <button type="button" class="card__price ${p.prezzo === null ? 'card__price--na' : ''}" data-action="edit-price">${formatPrice(p.prezzo)}</button>
+      </div>
+      <div class="badge-row">${pimBadge}${eanBadge}${gpuBadge}${targetBadges}${hwChips}</div>
+      ${noteBanner}
+      <div class="mb-8">
+        <button type="button" class="where-btn btn--full ${hasLoc ? 'where-btn--assigned' : ''}" data-action="where">
+          <span class="where-led"></span>
+          <span>📍 ${escapeHtml(formatLocationShort(p))}</span>
         </button>
       </div>
-
-      <div class="badge-row">
-        ${pimBadge}
-        ${eanBadge}${gpuBadge}
-        ${targetBadges}${hwChips}
-      </div>
-
-      ${noteBanner}
-
       <div class="card__footer">
         <div class="row">
-          <button type="button" class="esposto-pill ${p.esposto ? 'esposto-pill--active' : ''}" data-action="toggle-esposto">
-            ${p.esposto ? 'ESPOSTO: SÌ' : 'ESPOSTO: NO'}
-          </button>
+          <button type="button" class="esposto-pill ${p.esposto ? 'esposto-pill--active' : ''}" data-action="toggle-esposto">${p.esposto ? 'ESPOSTO: SÌ' : 'ESPOSTO: NO'}</button>
           <button type="button" class="btn btn--secondary btn--icon" data-action="edit-note" title="Note">📝</button>
-          <button type="button" class="btn btn--secondary btn--icon" data-action="toggle-specs" title="Dettagli">
-            ${expanded ? '▲' : '▼'}
-          </button>
+          <button type="button" class="btn btn--secondary btn--icon" data-action="toggle-specs" title="Dettagli">${expanded ? '▲' : '▼'}</button>
         </div>
-
         <div class="stepper">
           ${deltaHtml}
           <button type="button" class="stepper__btn" data-action="dec">−</button>
@@ -384,16 +363,96 @@ function renderCardHtml(p) {
           <button type="button" class="stepper__btn" data-action="inc">+</button>
         </div>
       </div>
-
       ${specsDrawer}
-    </article>
-  `;
+    </article>`;
 }
 
 function updateStatsSummary(items = getFilteredProducts()) {
   const totalPcs = items.reduce((acc, p) => acc + p.giacenza, 0);
   const espostiCount = items.filter((p) => p.esposto).length;
-  el.stats.textContent = `${items.length} modelli • ${totalPcs} pz totali • ${espostiCount} esposti`; }  function updateFilterBadge() { const activeCount = [ state.filters.target, state.filters.brand, state.filters.ram, state.filters.ssd, state.filters.gpuOnly, state.filters.maxPrice, ].filter(Boolean).length; el.filterToggleBtn.textContent = activeCount > 0 ? `Filtri (${activeCount})` : 'Filtri';
+  el.stats.textContent = `${items.length} modelli • ${totalPcs} pz • ${espostiCount} esposti`;
+}
+
+function updateFilterBadge() {
+  const activeCount = [state.filters.target, state.filters.brand, state.filters.ram, state.filters.ssd, state.filters.gpuOnly, state.filters.table, state.filters.maxPrice].filter(Boolean).length;
+  el.filterToggleBtn.textContent = activeCount > 0 ? `Filtri (${activeCount})` : 'Filtri';
+}
+
+function renderStoreMap(filteredItems) {
+  const matchingIds = new Set(filteredItems.map((p) => p.id));
+  const hasActiveFilter = Boolean(state.filters.search.trim() || state.filters.quick !== 'all' || state.filters.target || state.filters.brand || state.filters.ram || state.filters.ssd || state.filters.gpuOnly || state.filters.table || state.filters.maxPrice);
+
+  const slotMap = new Map();
+  for (const p of state.products) {
+    if (p.tavolo && p.lato && p.posizione) {
+      slotMap.set(`${p.tavolo}:${p.lato}:${p.posizione}`, p);
+    }
+  }
+
+  const buildLedsRow = (tableId, side) => {
+    let html = `<div class="map-leds-row" title="Fila ${side}">`;
+    for (let pos = 1; pos <= 8; pos++) {
+      const prod = slotMap.get(`${tableId}:${side}:${pos}`);
+      const isLit = prod && (!hasActiveFilter || matchingIds.has(prod.id));
+      const isFilledDim = prod && hasActiveFilter && !matchingIds.has(prod.id);
+      const isSel = state.selectedMapSlot && state.selectedMapSlot.tavolo === tableId && state.selectedMapSlot.lato === side && state.selectedMapSlot.posizione === pos;
+      const cls = ['map-led', isLit ? 'map-led--lit' : '', isFilledDim ? 'map-led--filled' : '', isSel ? 'map-led--selected' : ''].filter(Boolean).join(' ');
+      html += `<button type="button" class="${cls}" data-map-slot="${tableId}:${side}:${pos}" aria-label="${getTableName(tableId)} ${side} ${pos}"></button>`;
+    }
+    return html + '</div>';
+  };
+
+  // UCS Orizzontale: Sinistra = Smart Bar, Destra = Monitor
+  // Fila alta: 2 (Professionali), 4 (Gaming), 6 (Scuola e Tempo Libero 2) -> Esterna sopra, Interna sul corridoio
+  el.mapRowTop.innerHTML = [2, 4, 6].map((tid) => `
+    <div class="map-table">
+      ${buildLedsRow(tid, 'esterna')}
+      <div class="map-table__name">${escapeHtml(getTableName(tid))}</div>
+      ${buildLedsRow(tid, 'interna')}
+    </div>`).join('');
+
+  // Fila bassa: 1 (Bancali), 3 (Ultraportabilità), 5 (Scuola e Tempo Libero 1) -> Interna sul corridoio, Esterna sotto
+  el.mapRowBottom.innerHTML = [1, 3, 5].map((tid) => `
+    <div class="map-table">
+      ${buildLedsRow(tid, 'interna')}
+      <div class="map-table__name">${escapeHtml(getTableName(tid))}</div>
+      ${buildLedsRow(tid, 'esterna')}
+    </div>`).join('');
+
+  renderMapInspector();
+}
+
+function renderMapInspector() {
+  const s = state.selectedMapSlot;
+  if (!s) {
+    el.mapInspector.innerHTML = '<div class="text-muted text-sm">Tocca una lucina sulla mappa per vedere o assegnare il PC esposto.</div>';
+    return;
+  }
+  const prod = state.products.find((p) => p.tavolo === s.tavolo && p.lato === s.lato && p.posizione === s.posizione);
+  const sideLabel = s.lato === 'interna' ? 'Fila Interna' : 'Fila Esterna';
+  const locHeader = `<strong>${escapeHtml(getTableName(s.tavolo))}</strong> • ${sideLabel} • Posizione <strong>${s.posizione}</strong>`;
+
+  if (!prod) {
+    el.mapInspector.innerHTML = `
+      <div class="row row--between">
+        <div class="text-sm">${locHeader}<br><span class="text-muted">Slot libero (lucina spenta)</span></div>
+        <button type="button" class="btn btn--sm" id="mapAssignBtn">+ Posiziona PC</button>
+      </div>`;
+    return;
+  }
+
+  el.mapInspector.innerHTML = `
+    <div class="mb-8 text-sm">${locHeader}</div>
+    <div class="row row--between">
+      <div>
+        <strong>${escapeHtml(prod.titolo)}</strong><br>
+        <span class="text-muted text-sm">${formatPrice(prod.prezzo)} • Giacenza: <strong>${prod.giacenza} pz</strong></span>
+      </div>
+      <div class="row">
+        <button type="button" class="btn btn--secondary btn--sm" data-inspect-move="${prod.id}">Sposta</button>
+        <button type="button" class="btn btn--danger btn--sm" data-inspect-clear="${prod.id}">Spegni</button>
+      </div>
+    </div>`;
 }
 
 function renderList() {
@@ -401,6 +460,15 @@ function renderList() {
   updateStatsSummary(items);
   updateFilterBadge();
 
+  if (state.viewMode === 'map') {
+    el.mapView.classList.remove('hidden');
+    el.list.classList.add('hidden');
+    renderStoreMap(items);
+    return;
+  }
+
+  el.mapView.classList.add('hidden');
+  el.list.classList.remove('hidden');
   if (items.length === 0) {
     el.list.innerHTML = '<div class="card text-muted text-sm">Nessun prodotto corrisponde ai filtri attivi.</div>';
     return;
@@ -414,49 +482,201 @@ function patchSingleProduct(updated) {
   if (idx === -1) {
     state.products.unshift(indexed);
     populateDynamicFilters();
-    try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
+    renderList();
     return;
   }
-
   state.products[idx] = indexed;
-  const existingNode = el.list.querySelector(`article.card[data-id="${indexed.id}"]`); if (!existingNode) { try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; } return; }  const tpl = document.createElement('template'); tpl.innerHTML = renderCardHtml(indexed).trim(); existingNode.replaceWith(tpl.content.firstElementChild); updateStatsSummary(); }  async function loadProducts() { const data = await apiRequest('/api/products'); state.products = (data.products || []).map(indexProduct); populateDynamicFilters(); try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; } }  async function saveProductEan(id, ean) { try { const updated = await apiRequest(`/api/ean/${id}`, {
+  if (state.viewMode === 'map') {
+    renderList();
+    return;
+  }
+  const existingNode = el.list.querySelector(`article.card[data-id="${indexed.id}"]`);
+  if (!existingNode) {
+    renderList();
+    return;
+  }
+  const tpl = document.createElement('template');
+  tpl.innerHTML = renderCardHtml(indexed).trim();
+  existingNode.replaceWith(tpl.content.firstElementChild);
+  updateStatsSummary();
+}
+
+async function loadProducts() {
+  const [prodData, tavData] = await Promise.all([
+    apiRequest('/api/products'),
+    apiRequest('/api/tavoli').catch(() => ({ tavoli: DEFAULT_TAVOLI })),
+  ]);
+  if (tavData.tavoli && tavData.tavoli.length) state.tavoli = tavData.tavoli;
+  state.products = (prodData.products || []).map(indexProduct);
+  populateDynamicFilters();
+  renderList();
+}
+
+/* ---------- Modal Dov'è & 8 Lucine ---------- */
+function renderLocationPicker() {
+  const { tavolo, lato, posizione } = state.locDraft;
+  document.getElementById('locSideInterna').classList.toggle('tab-btn--active', lato === 'interna');
+  document.getElementById('locSideEsterna').classList.toggle('tab-btn--active', lato === 'esterna');
+  document.getElementById('locConflictBox').classList.add('hidden');
+
+  const bar = document.getElementById('locLightsBar');
+  let html = '';
+  let occupantName = '';
+  for (let i = 1; i <= 8; i++) {
+    const occ = state.products.find((p) => p.id !== state.activeProductId && p.tavolo === tavolo && p.lato === lato && p.posizione === i);
+    if (i === posizione && occ) occupantName = occ.titolo;
+    const cls = ['led-btn', occ ? 'led-btn--occupied' : '', i === posizione ? 'led-btn--selected' : ''].filter(Boolean).join(' ');
+    html += `<button type="button" class="${cls}" data-led-pos="${i}">${i}</button>`;
+  }
+  bar.innerHTML = html;
+
+  const infoEl = document.getElementById('locSlotInfo');
+  infoEl.textContent = occupantName
+    ? `⚠️ Slot ${posizione} attualmente occupato da: ${occupantName}`
+    : `Slot ${posizione} libero (${getTableName(tavolo)} • Fila ${lato})`;
+}
+
+function openLocationModal(productId) {
+  const product = state.products.find((p) => p.id === productId);
+  if (!product) return;
+  state.activeProductId = productId;
+  document.getElementById('locProductLabel').textContent = product.titolo;
+
+  const sel = document.getElementById('locTableSelect');
+  sel.innerHTML = state.tavoli.map((t) => `<option value="${t.id}">${escapeHtml(t.nome)}</option>`).join('');
+
+  state.locDraft = {
+    tavolo: product.tavolo || 2,
+    lato: product.lato || 'interna',
+    posizione: product.posizione || 1,
+  };
+  sel.value = String(state.locDraft.tavolo);
+  renderLocationPicker();
+  openDialog('locationModal');
+}
+
+async function submitLocationUpdate(resolution = 'check') {
+  if (!state.activeProductId) return;
+  const payload = resolution === 'clear'
+    ? { tavolo: null, lato: null, posizione: null, resolution: 'replace' }
+    : { ...state.locDraft, resolution };
+
+  try {
+    const res = await apiRequest(`/api/posizione/${state.activeProductId}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ean }),
+      body: JSON.stringify(payload),
     });
-    patchSingleProduct(updated);
-    closeDialog('eanScanModal');
-    showToast(`EAN ${updated.ean} salvato!`); } catch (err) { showToast(err.message); } }  async function openEanModal(id) { const product = state.products.find((p) => p.id === id); if (!product) return;  state.activeProductId = id; el.eanProductLabel.textContent = product.titolo; el.eanManualInput.value = product.ean || ''; el.eanCameraBox.classList.add('hidden'); el.eanScanStatus.classList.add('hidden'); openDialog('eanScanModal');  const started = await scanner.startLive(); el.eanCameraBox.classList.toggle('hidden', !started); }  async function handleOptimisticQty(product, delta) { if (delta < 0 && product.giacenza <= 0) return;  const snapshot = { ...product }; const optimistic = indexProduct({ ...product, giacenza: Math.max(0, product.giacenza + delta), delta_oggi: product.delta_oggi + delta, }); patchSingleProduct(optimistic);  try { const confirmed = await apiRequest(`/api/qty/${product.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ delta }),
-    });
-    patchSingleProduct(confirmed);
-    if (confirmed.movement_id) {
-      const sign = delta > 0 ? '+1' : '-1';
-      showToast(`Giacenza ${sign} (${confirmed.giacenza} pz)`, { undoMovementId: confirmed.movement_id });
+    if (res.conflict) {
+      document.getElementById('locConflictText').textContent = `Lo slot è già occupato da "${res.occupant.titolo}". Vuoi scambiare i due PC oppure sostituire ed eliminare la posizione del vecchio?`;
+      document.getElementById('locConflictBox').classList.remove('hidden');
+      return;
     }
+    for (const updated of res.products || []) patchSingleProduct(updated);
+    closeDialog('locationModal');
+    showToast(resolution === 'clear' ? 'Posizione spenta' : 'Posizione salvata!');
   } catch (err) {
-    patchSingleProduct(snapshot);
     showToast(err.message);
   }
+}
+
+function openAssignSlotModal(slot) {
+  state.assignTargetSlot = slot;
+  document.getElementById('assignSlotLabel').textContent = `${getTableName(slot.tavolo)} • Fila ${slot.lato} • Posizione ${slot.posizione}`;
+  const input = document.getElementById('assignSearchInput');
+  input.value = '';
+  renderAssignCandidates('');
+  openDialog('assignSlotModal');
+}
+
+function renderAssignCandidates(query) {
+  const q = query.trim().toLowerCase();
+  const list = state.products.filter((p) => !q || p._search.includes(q)).slice(0, 30);
+  document.getElementById('assignCandidatesList').innerHTML = list.map((p) => `
+    <button type="button" class="assign-item" data-assign-pid="${p.id}">
+      <strong>${escapeHtml(p.titolo)}</strong><br>
+      <span class="text-muted text-sm">${formatPrice(p.prezzo)} • ${p.tavolo ? `Attuale: ${escapeHtml(formatLocationShort(p))}` : 'Non posizionato'}</span>
+    </button>`).join('');
+}
+
+async function saveProductEan(id, ean) {
+  try {
+    const updated = await apiRequest(`/api/ean/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ean }) });
+    patchSingleProduct(updated);
+    closeDialog('eanScanModal');
+    showToast(`EAN ${updated.ean} salvato!`);
+  } catch (err) { showToast(err.message); }
+}
+
+async function openEanModal(id) {
+  const product = state.products.find((p) => p.id === id);
+  if (!product) return;
+  state.activeProductId = id;
+  el.eanProductLabel.textContent = product.titolo;
+  el.eanManualInput.value = product.ean || '';
+  el.eanCameraBox.classList.add('hidden');
+  el.eanScanStatus.classList.add('hidden');
+  openDialog('eanScanModal');
+  const started = await scanner.startLive();
+  el.eanCameraBox.classList.toggle('hidden', !started);
+}
+
+async function handleOptimisticQty(product, delta) {
+  if (delta < 0 && product.giacenza <= 0) return;
+  const snapshot = { ...product };
+  patchSingleProduct(indexProduct({ ...product, giacenza: Math.max(0, product.giacenza + delta), delta_oggi: product.delta_oggi + delta }));
+  try {
+    const confirmed = await apiRequest(`/api/qty/${product.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delta }) });
+    patchSingleProduct(confirmed);
+    if (confirmed.movement_id) showToast(`Giacenza ${delta > 0 ? '+1' : '-1'} (${confirmed.giacenza} pz)`, { undoMovementId: confirmed.movement_id });
+  } catch (err) { patchSingleProduct(snapshot); showToast(err.message); }
 }
 
 async function handleOptimisticEsposto(product) {
   const snapshot = { ...product };
   const nextState = !product.esposto;
-  patchSingleProduct(indexProduct({ ...product, esposto: nextState }));
-
+  const clearedLoc = nextState ? {} : { tavolo: null, lato: null, posizione: null };
+  patchSingleProduct(indexProduct({ ...product, esposto: nextState, ...clearedLoc }));
   try {
-    const confirmed = await apiRequest(`/api/esposto/${product.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ esposto: nextState }), }); patchSingleProduct(confirmed); } catch (err) { patchSingleProduct(snapshot); showToast(err.message); } }  async function handleCardAction(action, id) { const product = state.products.find((p) => p.id === id); if (!product) return;  switch (action) { case 'inc': await handleOptimisticQty(product, 1); break; case 'dec': await handleOptimisticQty(product, -1); break; case 'toggle-esposto': await handleOptimisticEsposto(product); break; case 'edit-price': state.activeProductId = id; el.priceProductLabel.textContent = product.titolo; el.priceInput.value = product.prezzo !== null ? String(product.prezzo).replace('.', ',') : ''; openDialog('editPriceModal'); el.priceInput.focus(); el.priceInput.select(); break; case 'edit-note': state.activeProductId = id; el.noteProductLabel.textContent = product.titolo; el.noteTextarea.value = product.note || ''; openDialog('editNoteModal'); el.noteTextarea.focus(); break; case 'scan-ean': await openEanModal(id); break; case 'copy-pim': if (navigator.clipboard && product.codice_mw) { await navigator.clipboard.writeText(product.codice_mw); showToast(`PIM ${product.codice_mw} copiato`);
+    const confirmed = await apiRequest(`/api/esposto/${product.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ esposto: nextState }) });
+    patchSingleProduct(confirmed);
+    if (!nextState && snapshot.tavolo) showToast('Esposto NO: lucina spenta');
+  } catch (err) { patchSingleProduct(snapshot); showToast(err.message); }
+}
+
+async function handleCardAction(action, id) {
+  const product = state.products.find((p) => p.id === id);
+  if (!product) return;
+  switch (action) {
+    case 'where': openLocationModal(id); break;
+    case 'inc': await handleOptimisticQty(product, 1); break;
+    case 'dec': await handleOptimisticQty(product, -1); break;
+    case 'toggle-esposto': await handleOptimisticEsposto(product); break;
+    case 'edit-price':
+      state.activeProductId = id;
+      el.priceProductLabel.textContent = product.titolo;
+      el.priceInput.value = product.prezzo !== null ? String(product.prezzo).replace('.', ',') : '';
+      openDialog('editPriceModal');
+      el.priceInput.focus();
+      el.priceInput.select();
+      break;
+    case 'edit-note':
+      state.activeProductId = id;
+      el.noteProductLabel.textContent = product.titolo;
+      el.noteTextarea.value = product.note || '';
+      openDialog('editNoteModal');
+      el.noteTextarea.focus();
+      break;
+    case 'scan-ean': await openEanModal(id); break;
+    case 'copy-pim':
+      if (navigator.clipboard && product.codice_mw) {
+        await navigator.clipboard.writeText(product.codice_mw);
+        showToast(`PIM ${product.codice_mw} copiato`);
       }
       break;
     case 'toggle-specs':
-      if (state.expandedIds.has(id)) {
-        state.expandedIds.delete(id);
-      } else {
-        state.expandedIds.add(id);
-      }
+      if (state.expandedIds.has(id)) state.expandedIds.delete(id);
+      else state.expandedIds.add(id);
       patchSingleProduct(product);
       break;
     case 'delete':
@@ -467,95 +687,33 @@ async function handleOptimisticEsposto(product) {
   }
 }
 
-/* ---------- Reports (Lenovo / Intel / HP) ---------- */
 function renderActiveReportTab() {
   const data = state.reportData;
   if (!data) return;
-
-  document.querySelectorAll('[data-report-tab]').forEach((btn) => {
-    btn.classList.toggle('tab-btn--active', btn.dataset.reportTab === state.activeReportTab);
-  });
-
-  const metaHtml = `
-    <div class="report-meta">
-      <strong>${escapeHtml(data.meta.promoter)}</strong> •${escapeHtml(data.meta.store)}<br>
-      <span class="text-muted">Data: ${escapeHtml(data.meta.date)} • Orario: ${escapeHtml(data.meta.hours)}</span>
-    </div>
-  `;
-
+  document.querySelectorAll('[data-report-tab]').forEach((btn) => btn.classList.toggle('tab-btn--active', btn.dataset.reportTab === state.activeReportTab));
+  const metaHtml = `<div class="report-meta"><strong>${escapeHtml(data.meta.promoter)}</strong> • ${escapeHtml(data.meta.store)}<br><span class="text-muted">Data: ${escapeHtml(data.meta.date)} • Orario: ${escapeHtml(data.meta.hours)}</span></div>`;
   if (state.activeReportTab === 'lenovo' || state.activeReportTab === 'intel') {
     const block = data[state.activeReportTab];
     const itemsHtml = block.items.length
-      ? block.items
-          .map(
-            (it) => `
-            <div class="report-row">
-              <div>
-                <strong>${escapeHtml(it.modello)}</strong><br>
-                <span class="text-muted">PIM: ${escapeHtml(it.pim)} • Prezzo: ${escapeHtml(it.prezzo_fmt)}</span>
-              </div>
-              <strong>Q.tà: ${it.quantita}</strong>
-            </div>
-          `
-          )
-          .join('')
+      ? block.items.map((it) => `<div class="report-row"><div><strong>${escapeHtml(it.modello)}</strong><br><span class="text-muted">PIM: ${escapeHtml(it.pim)} • Prezzo: ${escapeHtml(it.prezzo_fmt)}</span></div><strong>Q.tà: ${it.quantita}</strong></div>`).join('')
       : '<div class="text-muted text-sm">Nessuna vendita registrata oggi.</div>';
-
-    el.reportContent.innerHTML = `
-      ${metaHtml}
-      <div class="report-group mb-12">${itemsHtml}</div>
-      <button type="button" id="copyReportTextBtn" class="btn btn--full">📋 Copia report testo</button>
-    `;
+    el.reportContent.innerHTML = `${metaHtml}<div class="report-group mb-12">${itemsHtml}</div><button type="button" id="copyReportTextBtn" class="btn btn--full">📋 Copia report testo</button>`;
     return;
   }
-
-  // Report HP (OmniBook 5, OmniBook 7, OmniBook X, Altri HP con media prezzi semplice)
-  const sectionsHtml = data.hp.sections
-    .map((sec) => {
-      const rows = sec.items.length
-        ? sec.items
-            .map(
-              (it) => `
-              <div class="report-row">
-                <div><strong>${escapeHtml(it.modello)}</strong></div>
-                <div class="text-sm">${escapeHtml(it.prezzo_fmt)} • <strong>x${it.quantita}</strong></div>
-              </div>
-            `
-            )
-            .join('')
-        : '<div class="text-muted text-sm">Nessun modello venduto</div>';
-
-      return `
-        <div class="report-group">
-          <div class="report-group__head">
-            <span>${escapeHtml(sec.categoria)}</span>
-            <span>${sec.items.length} modelli</span>
-          </div>
-          ${rows}
-          <div class="report-avg">
-            <span>Media prezzo ${escapeHtml(sec.categoria)}</span>
-            <span>${escapeHtml(sec.media_prezzo_fmt)}</span>
-          </div>
-        </div>
-      `;
-    })
-    .join('');
-
-  el.reportContent.innerHTML = `
-    ${metaHtml}${sectionsHtml}
-    <button type="button" id="copyReportTextBtn" class="btn btn--full">📋 Copia report HP</button>
-  `;
+  const sectionsHtml = data.hp.sections.map((sec) => {
+    const rows = sec.items.length
+      ? sec.items.map((it) => `<div class="report-row"><div><strong>${escapeHtml(it.modello)}</strong></div><div class="text-sm">${escapeHtml(it.prezzo_fmt)} • <strong>x${it.quantita}</strong></div></div>`).join('')
+      : '<div class="text-muted text-sm">Nessun modello venduto</div>';
+    return `<div class="report-group"><div class="report-group__head"><span>${escapeHtml(sec.categoria)}</span><span>${sec.items.length} modelli</span></div>${rows}<div class="report-avg"><span>Media prezzo ${escapeHtml(sec.categoria)}</span><span>${escapeHtml(sec.media_prezzo_fmt)}</span></div></div>`;
+  }).join('');
+  el.reportContent.innerHTML = `${metaHtml}${sectionsHtml}<button type="button" id="copyReportTextBtn" class="btn btn--full">📋 Copia report HP</button>`;
 }
 
 async function openReportsDialog() {
   openDialog('reportsModal');
   el.reportContent.innerHTML = '<div class="text-muted text-sm">Generazione report in corso...</div>';
-  try {
-    state.reportData = await apiRequest('/api/reports');
-    renderActiveReportTab();
-  } catch (err) {
-    el.reportContent.innerHTML = `<div class="text-amber text-sm">${escapeHtml(err.message)}</div>`;
-  }
+  try { state.reportData = await apiRequest('/api/reports'); renderActiveReportTab(); }
+  catch (err) { el.reportContent.innerHTML = `<div class="text-amber text-sm">${escapeHtml(err.message)}</div>`; }
 }
 
 async function openBackupDialog() {
@@ -564,30 +722,119 @@ async function openBackupDialog() {
   try {
     const data = await apiRequest('/api/backups');
     const files = data.backups || [];
-    if (!files.length) {
-      el.backupList.innerHTML = '<div class="text-muted text-sm">Nessun backup disponibile.</div>';
+    el.backupList.innerHTML = files.length
+      ? files.map((b) => `<div class="row row--between mb-8"><div class="text-sm"><strong>${escapeHtml(b.name)}</strong><br><span class="text-muted">${escapeHtml(b.size_kb)} KB • ${escapeHtml(b.mtime)}</span></div><a class="btn btn--secondary" href="/api/backups/${encodeURIComponent(b.name)}">Scarica</a></div>`).join('')
+      : '<div class="text-muted text-sm">Nessun backup disponibile.</div>';
+  } catch (err) { el.backupList.innerHTML = `<div class="text-amber text-sm">${escapeHtml(err.message)}</div>`; }
+}
+
+function openTablesDialog() {
+  document.getElementById('tablesInputsList').innerHTML = state.tavoli.map((t) => `
+    <div class="mb-8">
+      <label class="field-label">Tavolo ${t.id}</label>
+      <input type="text" class="input" data-table-id="${t.id}" value="${escapeHtml(t.nome)}" required>
+    </div>`).join('');
+  openDialog('tablesModal');
+}
+
+function bindEvents() {
+  el.viewListBtn.addEventListener('click', () => {
+    state.viewMode = 'list';
+    el.viewListBtn.classList.add('view-switch__btn--active');
+    el.viewMapBtn.classList.remove('view-switch__btn--active');
+    renderList();
+  });
+  el.viewMapBtn.addEventListener('click', () => {
+    state.viewMode = 'map';
+    el.viewMapBtn.classList.add('view-switch__btn--active');
+    el.viewListBtn.classList.remove('view-switch__btn--active');
+    renderList();
+  });
+
+  el.mapView.addEventListener('click', (ev) => {
+    const led = ev.target.closest('[data-map-slot]');
+    if (!led) return;
+    const [tid, side, pos] = led.dataset.mapSlot.split(':');
+    state.selectedMapSlot = { tavolo: Number(tid), lato: side, posizione: Number(pos) };
+    renderList();
+  });
+
+  el.mapInspector.addEventListener('click', async (ev) => {
+    if (ev.target.id === 'mapAssignBtn' && state.selectedMapSlot) {
+      openAssignSlotModal(state.selectedMapSlot);
       return;
     }
-    el.backupList.innerHTML = files
-      .map(
-        (b) => `
-        <div class="row row--between mb-8">
-          <div class="text-sm">
-            <strong>${escapeHtml(b.name)}</strong><br>
-            <span class="text-muted">${escapeHtml(b.size_kb)} KB • ${escapeHtml(b.mtime)}</span>
-          </div>
-          <a class="btn btn--secondary" href="/api/backups/${encodeURIComponent(b.name)}">Scarica</a>
-        </div>
-      `
-      )
-      .join('');
-  } catch (err) {
-    el.backupList.innerHTML = `<div class="text-amber text-sm">${escapeHtml(err.message)}</div>`; } }  function bindEvents() { el.list.addEventListener('click', (ev) => { const actionEl = ev.target.closest('[data-action]'); if (!actionEl) return; const cardEl = actionEl.closest('[data-id]'); if (!cardEl) return; handleCardAction(actionEl.dataset.action, Number(cardEl.dataset.id)); });  el.toastUndoBtn.addEventListener('click', async () => { const mid = state.lastMovementId; if (!mid) return; el.toast.classList.remove('toast--visible'); state.lastMovementId = null; try { const restored = await apiRequest(`/api/undo/${mid}`, { method: 'POST' });
+    const moveId = ev.target.dataset.inspectMove;
+    if (moveId) { openLocationModal(Number(moveId)); return; }
+    const clearId = ev.target.dataset.inspectClear;
+    if (clearId) {
+      state.activeProductId = Number(clearId);
+      await submitLocationUpdate('clear');
+    }
+  });
+
+  document.getElementById('assignSearchInput').addEventListener('input', (ev) => renderAssignCandidates(ev.target.value));
+  document.getElementById('assignCandidatesList').addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('[data-assign-pid]');
+    if (!btn || !state.assignTargetSlot) return;
+    state.activeProductId = Number(btn.dataset.assignPid);
+    state.locDraft = { ...state.assignTargetSlot };
+    closeDialog('assignSlotModal');
+    await submitLocationUpdate('replace');
+  });
+
+  document.getElementById('locTableSelect').addEventListener('change', (ev) => {
+    state.locDraft.tavolo = Number(ev.target.value);
+    renderLocationPicker();
+  });
+  document.querySelectorAll('[data-loc-side]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.locDraft.lato = btn.dataset.locSide;
+      renderLocationPicker();
+    });
+  });
+  document.getElementById('locLightsBar').addEventListener('click', (ev) => {
+    const led = ev.target.closest('[data-led-pos]');
+    if (!led) return;
+    state.locDraft.posizione = Number(led.dataset.ledPos);
+    renderLocationPicker();
+  });
+  document.getElementById('locSaveBtn').addEventListener('click', () => submitLocationUpdate('check'));
+  document.getElementById('locSwapBtn').addEventListener('click', () => submitLocationUpdate('swap'));
+  document.getElementById('locReplaceBtn').addEventListener('click', () => submitLocationUpdate('replace'));
+  document.getElementById('locClearBtn').addEventListener('click', () => submitLocationUpdate('clear'));
+
+  document.getElementById('tablesForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const items = [...document.querySelectorAll('[data-table-id]')].map((inp) => ({ id: Number(inp.dataset.tableId), nome: inp.value.trim() }));
+    try {
+      const res = await apiRequest('/api/tavoli', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tavoli: items }) });
+      state.tavoli = res.tavoli;
+      state.products.forEach(indexProduct);
+      populateDynamicFilters();
+      closeDialog('tablesModal');
+      renderList();
+      showToast('Nomi tavoli aggiornati!');
+    } catch (err) { showToast(err.message); }
+  });
+
+  el.list.addEventListener('click', (ev) => {
+    const actionEl = ev.target.closest('[data-action]');
+    if (!actionEl) return;
+    const cardEl = actionEl.closest('[data-id]');
+    if (cardEl) handleCardAction(actionEl.dataset.action, Number(cardEl.dataset.id));
+  });
+
+  el.toastUndoBtn.addEventListener('click', async () => {
+    const mid = state.lastMovementId;
+    if (!mid) return;
+    el.toast.classList.remove('toast--visible');
+    state.lastMovementId = null;
+    try {
+      const restored = await apiRequest(`/api/undo/${mid}`, { method: 'POST' });
       patchSingleProduct(restored);
       showToast('Movimento annullato');
-    } catch (err) {
-      showToast(err.message);
-    }
+    } catch (err) { showToast(err.message); }
   });
 
   document.addEventListener('keydown', (ev) => {
@@ -597,175 +844,83 @@ async function openBackupDialog() {
     }
   });
 
-  el.searchInput.addEventListener('input', (ev) => {
-    state.filters.search = ev.target.value;
-    try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
-  });
+  el.searchInput.addEventListener('input', (ev) => { state.filters.search = ev.target.value; renderList(); });
 
-  const filterBindings = [
-    ['sortSelect', 'sort'],
-    ['quickFilter', 'quick'],
-    ['fTarget', 'target'],
-    ['fBrand', 'brand'],
-    ['fRam', 'ram'],
-    ['fSsd', 'ssd'],
-    ['fGpu', 'gpuOnly'],
-    ['fMaxPrice', 'maxPrice'],
-  ];
-
+  const filterBindings = [['sortSelect', 'sort'], ['quickFilter', 'quick'], ['fTarget', 'target'], ['fBrand', 'brand'], ['fRam', 'ram'], ['fSsd', 'ssd'], ['fGpu', 'gpuOnly'], ['fTable', 'table'], ['fMaxPrice', 'maxPrice']];
   for (const [domId, key] of filterBindings) {
     const node = document.getElementById(domId);
-    node.addEventListener(node.tagName === 'INPUT' ? 'input' : 'change', (ev) => {
-      state.filters[key] = ev.target.value;
-      try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
-    });
+    node.addEventListener(node.tagName === 'INPUT' ? 'input' : 'change', (ev) => { state.filters[key] = ev.target.value; renderList(); });
   }
 
   document.getElementById('resetFiltersBtn').addEventListener('click', () => {
-    Object.assign(state.filters, {
-      search: '',
-      sort: 'esposto',
-      quick: 'all',
-      target: '',
-      brand: '',
-      ram: '',
-      ssd: '',
-      gpuOnly: '',
-      maxPrice: '',
-    });
+    Object.assign(state.filters, { search: '', sort: 'esposto', quick: 'all', target: '', brand: '', ram: '', ssd: '', gpuOnly: '', table: '', maxPrice: '' });
     el.searchInput.value = '';
-    for (const [domId, key] of filterBindings) {
-      document.getElementById(domId).value = state.filters[key];
-    }
-    try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
+    for (const [domId, key] of filterBindings) document.getElementById(domId).value = state.filters[key];
+    renderList();
   });
 
-  el.filterToggleBtn.addEventListener('click', () => {
-    el.filterDrawer.classList.toggle('hidden');
-  });
+  el.filterToggleBtn.addEventListener('click', () => el.filterDrawer.classList.toggle('hidden'));
 
   const menuBtn = document.getElementById('menuToggleBtn');
-  menuBtn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    el.menuDropdown.classList.toggle('hidden');
-  });
-
-  document.addEventListener('click', (ev) => {
-    if (!el.menuDropdown.contains(ev.target) && ev.target !== menuBtn) {
-      el.menuDropdown.classList.add('hidden');
-    }
-  });
+  menuBtn.addEventListener('click', (ev) => { ev.stopPropagation(); el.menuDropdown.classList.toggle('hidden'); });
+  document.addEventListener('click', (ev) => { if (!el.menuDropdown.contains(ev.target) && ev.target !== menuBtn) el.menuDropdown.classList.add('hidden'); });
 
   el.menuDropdown.addEventListener('click', async (ev) => {
     const item = ev.target.closest('[data-menu]');
     if (!item) return;
     el.menuDropdown.classList.add('hidden');
-
     switch (item.dataset.menu) {
-      case 'add-product':
-        openDialog('addProductModal');
-        break;
-      case 'import-csv':
-        openDialog('importCsvModal');
-        break;
-      case 'reports':
-        await openReportsDialog();
-        break;
+      case 'add-product': openDialog('addProductModal'); break;
+      case 'import-csv': openDialog('importCsvModal'); break;
+      case 'reports': await openReportsDialog(); break;
       case 'movements':
-        state.filters.quick='changed';document.getElementById('quickFilter').value='changed';renderList();window.scrollTo({top:0,behavior:'smooth'});showToast('Filtro: variazioni di oggi');
+        state.filters.quick = 'changed';
+        document.getElementById('quickFilter').value = 'changed';
+        renderList();
+        showToast('Filtro: variazioni di oggi');
         break;
-      case 'customize':
-        openDialog('customizeModal');
-        break;
-      case 'backups':
-        await openBackupDialog();
-        break;
-      case 'close-day':
-        openDialog('closeDayModal');
-        break;
-      case 'logout':
-        await apiRequest('/api/logout', { method: 'POST' });
-        window.location.href = '/login';
-        break;
+      case 'tables': openTablesDialog(); break;
+      case 'customize': openDialog('customizeModal'); break;
+      case 'backups': await openBackupDialog(); break;
+      case 'close-day': openDialog('closeDayModal'); break;
+      case 'logout': await apiRequest('/api/logout', { method: 'POST' }); window.location.href = '/login'; break;
     }
   });
 
-  // Report tabs & copy
   document.getElementById('reportsModal').addEventListener('click', async (ev) => {
     const tabBtn = ev.target.closest('[data-report-tab]');
-    if (tabBtn) {
-      state.activeReportTab = tabBtn.dataset.reportTab;
-      renderActiveReportTab();
-      return;
-    }
-    if (ev.target.id === 'copyReportTextBtn' && state.reportData) {
-      const text = state.reportData[state.activeReportTab].text;
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(text);
-        showToast('Report copiato negli appunti!');
-      }
+    if (tabBtn) { state.activeReportTab = tabBtn.dataset.reportTab; renderActiveReportTab(); return; }
+    if (ev.target.id === 'copyReportTextBtn' && state.reportData && navigator.clipboard) {
+      await navigator.clipboard.writeText(state.reportData[state.activeReportTab].text);
+      showToast('Report copiato negli appunti!');
     }
   });
 
-  // Customize: Theme switch & Paint Color Picker
-  el.themeToggleBtn.addEventListener('click', () => {
-    state.ui.theme = state.ui.theme === 'dark' ? 'light' : 'dark';
-    applyUiPreferences();
-  });
-
+  el.themeToggleBtn.addEventListener('click', () => { state.ui.theme = state.ui.theme === 'dark' ? 'light' : 'dark'; applyUiPreferences(); });
   let pickingColor = false;
   const pickAtEvent = (ev) => {
     const rect = el.paintBox.getBoundingClientRect();
-    const clientX = ev.touches ? ev.touches[0].clientX : ev.clientX;
-    const clientY = ev.touches ? ev.touches[0].clientY : ev.clientY;
-    const s = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const v = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
-    setAccentFromHsv(state.ui.hsv.h, s, v);
+    const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+    const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+    setAccentFromHsv(state.ui.hsv.h, Math.max(0, Math.min(1, (cx - rect.left) / rect.width)), Math.max(0, Math.min(1, 1 - (cy - rect.top) / rect.height)));
   };
-
-  el.paintBox.addEventListener('pointerdown', (ev) => {
-    pickingColor = true;
-    el.paintBox.setPointerCapture(ev.pointerId);
-    pickAtEvent(ev);
-  });
-  el.paintBox.addEventListener('pointermove', (ev) => {
-    if (pickingColor) pickAtEvent(ev);
-  });
+  el.paintBox.addEventListener('pointerdown', (ev) => { pickingColor = true; el.paintBox.setPointerCapture(ev.pointerId); pickAtEvent(ev); });
+  el.paintBox.addEventListener('pointermove', (ev) => { if (pickingColor) pickAtEvent(ev); });
   el.paintBox.addEventListener('pointerup', () => { pickingColor = false; });
+  el.paintHue.addEventListener('input', (ev) => setAccentFromHsv(Number(ev.target.value), state.ui.hsv.s, state.ui.hsv.v));
+  el.paintHexInput.addEventListener('input', (ev) => setAccentFromHex(ev.target.value.trim()));
+  document.querySelectorAll('[data-preset-hex]').forEach((btn) => btn.addEventListener('click', () => setAccentFromHex(btn.dataset.presetHex)));
 
-  el.paintHue.addEventListener('input', (ev) => {
-    setAccentFromHsv(Number(ev.target.value), state.ui.hsv.s, state.ui.hsv.v);
-  });
-
-  el.paintHexInput.addEventListener('input', (ev) => {
-    setAccentFromHex(ev.target.value.trim());
-  });
-
-  document.querySelectorAll('[data-preset-hex]').forEach((btn) => {
-    btn.addEventListener('click', () => setAccentFromHex(btn.dataset.presetHex));
-  });
-
-  // Dialog close
-  document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
-    btn.addEventListener('click', () => closeDialog(btn.dataset.closeDialog));
-  });
-
+  document.querySelectorAll('[data-close-dialog]').forEach((btn) => btn.addEventListener('click', () => closeDialog(btn.dataset.closeDialog)));
   document.querySelectorAll('dialog.sheet-dialog').forEach((dlg) => {
-    dlg.addEventListener('click', (ev) => {
-      if (ev.target === dlg) closeDialog(dlg.id);
-    });
-    dlg.addEventListener('close', () => {
-      if (dlg.id === 'eanScanModal') scanner.stop();
-    });
+    dlg.addEventListener('click', (ev) => { if (ev.target === dlg) closeDialog(dlg.id); });
+    dlg.addEventListener('close', () => { if (dlg.id === 'eanScanModal') scanner.stop(); });
   });
 
-  // EAN form & photo
   document.getElementById('eanManualForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    if (!state.activeProductId) return;
-    await saveProductEan(state.activeProductId, el.eanManualInput.value.trim());
+    if (state.activeProductId) await saveProductEan(state.activeProductId, el.eanManualInput.value.trim());
   });
-
   const photoInput = document.getElementById('eanPhotoInput');
   document.getElementById('eanPhotoTrigger').addEventListener('click', () => photoInput.click());
   photoInput.addEventListener('change', async (ev) => {
@@ -774,94 +929,69 @@ async function openBackupDialog() {
     if (file) await scanner.decodeImageFile(file);
   });
 
-  // Price form
   document.getElementById('editPriceForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!state.activeProductId) return;
     try {
-      const updated = await apiRequest(`/api/price/${state.activeProductId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prezzo: el.priceInput.value.trim() }), }); patchSingleProduct(updated); closeDialog('editPriceModal'); showToast('Prezzo aggiornato'); } catch (err) { showToast(err.message); } });  document.getElementById('clearPriceBtn').addEventListener('click', async () => { if (!state.activeProductId) return; try { const updated = await apiRequest(`/api/price/${state.activeProductId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prezzo: '' }),
-      });
-      patchSingleProduct(updated);
-      closeDialog('editPriceModal');
-      showToast('Prezzo impostato su N/A');
-    } catch (err) {
-      showToast(err.message);
-    }
+      const updated = await apiRequest(`/api/price/${state.activeProductId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prezzo: el.priceInput.value.trim() }) });
+      patchSingleProduct(updated); closeDialog('editPriceModal'); showToast('Prezzo aggiornato');
+    } catch (err) { showToast(err.message); }
+  });
+  document.getElementById('clearPriceBtn').addEventListener('click', async () => {
+    if (!state.activeProductId) return;
+    try {
+      const updated = await apiRequest(`/api/price/${state.activeProductId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prezzo: '' }) });
+      patchSingleProduct(updated); closeDialog('editPriceModal'); showToast('Prezzo impostato su N/A');
+    } catch (err) { showToast(err.message); }
   });
 
-  // Note form
   document.getElementById('editNoteForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!state.activeProductId) return;
     try {
-      const updated = await apiRequest(`/api/note/${state.activeProductId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: el.noteTextarea.value }), }); patchSingleProduct(updated); closeDialog('editNoteModal'); showToast('Nota salvata'); } catch (err) { showToast(err.message); } });  // Delete confirm
-  document.getElementById('confirmDeleteBtn').addEventListener('click', async () => { const id = state.activeProductId; if (!id) return; try { await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
-      state.products = state.products.filter((p) => p.id !== id);
-      closeDialog('deleteConfirmModal');
-      try { renderList(); } catch (e) { el.stats.textContent = "ERRORE RENDER: " + e.message; }
-      showToast('Prodotto eliminato');
-    } catch (err) {
-      showToast(err.message);
-    }
+      const updated = await apiRequest(`/api/note/${state.activeProductId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: el.noteTextarea.value }) });
+      patchSingleProduct(updated); closeDialog('editNoteModal'); showToast('Nota salvata');
+    } catch (err) { showToast(err.message); }
   });
 
-  // New product
+  document.getElementById('confirmDeleteBtn').addEventListener('click', async () => {
+    const id = state.activeProductId;
+    if (!id) return;
+    try {
+      await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
+      state.products = state.products.filter((p) => p.id !== id);
+      closeDialog('deleteConfirmModal'); renderList(); showToast('Prodotto eliminato');
+    } catch (err) { showToast(err.message); }
+  });
+
   document.getElementById('addProductForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const payload = Object.fromEntries(new FormData(ev.target).entries());
     try {
-      const created = await apiRequest('/api/products', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      patchSingleProduct(created);
-      ev.target.reset();
-      closeDialog('addProductModal');
-      showToast('Prodotto aggiunto');
-    } catch (err) {
-      showToast(err.message);
-    }
+      const created = await apiRequest('/api/products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(new FormData(ev.target).entries())) });
+      patchSingleProduct(created); ev.target.reset(); closeDialog('addProductModal'); showToast('Prodotto aggiunto');
+    } catch (err) { showToast(err.message); }
   });
 
-  // Import CSV
   document.getElementById('importCsvForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const fileInput = document.getElementById('csvFileInput');
-    if (!fileInput.files || !fileInput.files[0]) return;
+    const fi = document.getElementById('csvFileInput');
+    if (!fi.files || !fi.files[0]) return;
     const fd = new FormData();
-    fd.append('file', fileInput.files[0]);
+    fd.append('file', fi.files[0]);
     try {
       const res = await apiRequest('/api/import-csv', { method: 'POST', body: fd });
-      await loadProducts();
-      ev.target.reset();
-      closeDialog('importCsvModal');
-      showToast(`Importati: ${res.inseriti} nuovi,${res.aggiornati} aggiornati`);
-    } catch (err) {
-      showToast(err.message);
-    }
+      await loadProducts(); ev.target.reset(); closeDialog('importCsvModal');
+      showToast(`Importati: ${res.inseriti} nuovi, ${res.aggiornati} aggiornati`);
+    } catch (err) { showToast(err.message); }
   });
 
-  // Close day
   document.getElementById('closeDayForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const pin = document.getElementById('closeDayPin').value.trim();
     try {
-      await apiRequest('/api/close-day', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin }),
-      });
-      ev.target.reset();
-      closeDialog('closeDayModal');
-      await loadProducts();
+      await apiRequest('/api/close-day', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: document.getElementById('closeDayPin').value.trim() }) });
+      ev.target.reset(); closeDialog('closeDayModal'); await loadProducts();
       showToast('Backup salvato e contatori azzerati!');
-    } catch (err) {
-      showToast(err.message);
-    }
+    } catch (err) { showToast(err.message); }
   });
 }
 

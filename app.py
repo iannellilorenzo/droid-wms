@@ -36,12 +36,12 @@ LOGIN_HTML = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Login — droid-wms</title>
-  <link rel="stylesheet" href="/static/css/app.css?v=6.0.3">
+  <link rel="stylesheet" href="/static/css/app.css?v=6.1.0">
 </head>
 <body>
   <main class="login-shell">
     <section class="card">
-      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v6.0.3</span></h1>
+      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v6.1.0</span></h1>
       __ERROR__
       <form method="post" action="/login">
         <div class="mb-8">
@@ -268,6 +268,39 @@ async def api_update_ean(request: Request) -> JSONResponse:
 
 
 @require_auth
+async def api_get_tavoli(request: Request) -> JSONResponse:
+    items = await asyncio.to_thread(products_repo.list_tavoli)
+    return JSONResponse({"tavoli": items})
+
+
+@require_auth
+async def api_save_tavoli(request: Request) -> JSONResponse:
+    data = await _read_json(request)
+    items = data.get("tavoli")
+    if not isinstance(items, list):
+        raise DomainError("Lista tavoli non valida", 400)
+    updated = await asyncio.to_thread(products_repo.update_tavoli, items)
+    return JSONResponse({"tavoli": updated})
+
+
+@require_auth
+async def api_update_posizione(request: Request) -> JSONResponse:
+    pid = int(request.path_params["pid"])
+    data = await _read_json(request)
+    raw_tav = data.get("tavolo")
+    tavolo = int(raw_tav) if raw_tav not in (None, "", 0, "0") else None
+    lato = str(data.get("lato") or "").strip().lower() or None
+    raw_pos = data.get("posizione")
+    posizione = int(raw_pos) if raw_pos not in (None, "", 0, "0") else None
+    resolution = str(data.get("resolution") or "check").strip().lower()
+
+    res = await asyncio.to_thread(products_repo.set_posizione, pid, tavolo, lato, posizione, resolution)
+    if res.get("conflict"):
+        return JSONResponse(res)
+    return JSONResponse({"conflict": False, "products": [serialize_product(r) for r in res["rows"]]})
+
+
+@require_auth
 async def api_update_note(request: Request) -> JSONResponse:
     pid = int(request.path_params["pid"])
     data = await _read_json(request)
@@ -348,6 +381,9 @@ routes = [
     Route("/api/price/{pid:int}", api_update_price, methods=["POST"]),
     Route("/api/ean/{pid:int}", api_update_ean, methods=["POST"]),
     Route("/api/note/{pid:int}", api_update_note, methods=["POST"]),
+    Route("/api/tavoli", api_get_tavoli, methods=["GET"]),
+    Route("/api/tavoli", api_save_tavoli, methods=["POST"]),
+    Route("/api/posizione/{pid:int}", api_update_posizione, methods=["POST"]),
     Route("/api/import-csv", api_import_csv, methods=["POST"]),
     Route("/api/backups", api_list_backups, methods=["GET"]),
     Route("/api/backups/{filename:str}", api_download_backup, methods=["GET"]),
