@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#09090b">
-  <title>droid-wms v6.0.7</title>
+  <title>droid-wms v6.1.0</title>
   <link rel="manifest" href="/static/manifest.json">
-  <link rel="stylesheet" href="/static/css/app.css?v=6.0.7">
+  <link rel="stylesheet" href="/static/css/app.css?v=6.1.0">
 </head>
 <body>
   <header class="topbar">
@@ -14,7 +14,7 @@
       <div class="topbar__head">
         <div class="brand">
           <span class="brand__title">droid-wms</span>
-          <span class="brand__ver">v6.0.7</span>
+          <span class="brand__ver">v6.1.0</span>
         </div>
 
         <div class="row">
@@ -26,6 +26,7 @@
               <button type="button" class="dropdown__item" data-menu="import-csv">Importa / Aggiorna CSV MW</button>
               <button type="button" class="dropdown__item" data-menu="reports">📊 Report giornaliero</button>
               <button type="button" class="dropdown__item" data-menu="movements">Registro movimenti oggi</button>
+              <button type="button" class="dropdown__item" data-menu="tables">🗺️ Nomi Tavoli (6)</button>
               <button type="button" class="dropdown__item" data-menu="customize">🎨 Personalizza</button>
               <button type="button" class="dropdown__item" data-menu="backups">Backup database</button>
               <button type="button" class="dropdown__item" data-menu="close-day">Chiudi giornata ora</button>
@@ -101,6 +102,12 @@
             <select id="fSsd" class="select"><option value="">Tutte</option></select>
           </div>
           <div>
+            <label class="field-label" for="fTable">Tavolo</label>
+            <select id="fTable" class="select"><option value="">Tutti i tavoli</option></select>
+          </div>
+        </div>
+        <div class="mb-8">
+          <div>
             <label class="field-label" for="fMaxPrice">Prezzo max (€)</label>
             <input type="number" id="fMaxPrice" class="input" min="0" step="10" placeholder="es. 799">
           </div>
@@ -114,7 +121,32 @@
   <main class="container">
     <div class="stats-bar">
       <span id="statsText">Caricamento inventario...</span>
+      <div class="view-switch">
+        <button type="button" id="viewListBtn" class="view-switch__btn view-switch__btn--active">📋 Lista</button>
+        <button type="button" id="viewMapBtn" class="view-switch__btn">🗺️ Mappa</button>
+      </div>
     </div>
+
+    <section id="storeMapView" class="store-map-wrap hidden">
+      <div class="store-map-scroll">
+        <div class="store-map">
+          <div class="store-wing store-wing--smartbar"><span>SMART BAR</span></div>
+
+          <div class="store-tables-grid">
+            <div class="store-row-top" id="mapRowTop"></div>
+            <div class="store-aisle">CORRIDOIO CENTRALE</div>
+            <div class="store-row-bottom" id="mapRowBottom"></div>
+          </div>
+
+          <div class="store-wing store-wing--monitor"><span>MONITOR</span></div>
+        </div>
+      </div>
+
+      <div id="mapInspector" class="map-inspector">
+        <div class="text-muted text-sm">Tocca una lucina sulla mappa per vedere o assegnare il PC esposto.</div>
+      </div>
+    </section>
+
     <section id="productList" class="product-list"></section>
   </main>
 
@@ -352,10 +384,81 @@
     </div>
   </dialog>
 
+
+  <!-- DIALOG: DOVE E' (POSIZIONE TAVOLO + 8 LUCINE) -->
+  <dialog id="locationModal" class="sheet-dialog">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">📍 Posizione in esposizione</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="locationModal">✕</button>
+      </div>
+      <p id="locProductLabel" class="text-muted text-sm mb-12"></p>
+
+      <div class="mb-12">
+        <label class="field-label" for="locTableSelect">Tavolo</label>
+        <select id="locTableSelect" class="select"></select>
+      </div>
+
+      <div class="mb-12">
+        <label class="field-label">Fila del tavolo</label>
+        <div class="tab-bar">
+          <button type="button" id="locSideInterna" class="tab-btn tab-btn--active" data-loc-side="interna">Fila Interna (Corridoio)</button>
+          <button type="button" id="locSideEsterna" class="tab-btn" data-loc-side="esterna">Fila Esterna</button>
+        </div>
+      </div>
+
+      <div class="mb-8">
+        <label class="field-label">Posizione (tocca una delle 8 lucine)</label>
+        <div id="locLightsBar" class="lights-picker"></div>
+        <p id="locSlotInfo" class="text-muted text-sm mt-6"></p>
+      </div>
+
+      <div id="locConflictBox" class="conflict-box hidden mb-12">
+        <p id="locConflictText" class="text-sm mb-8"></p>
+        <div class="grid-2">
+          <button type="button" id="locSwapBtn" class="btn">🔄 Scambia posti</button>
+          <button type="button" id="locReplaceBtn" class="btn btn--danger">Sostituisci (rimuovi vecchio)</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <button type="button" id="locClearBtn" class="btn btn--secondary">Spegni / Rimuovi</button>
+        <button type="button" id="locSaveBtn" class="btn">Salva posizione</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG: ASSEGNA PC A LUCINA DALLA MAPPA -->
+  <dialog id="assignSlotModal" class="sheet-dialog">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Assegna PC allo slot</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="assignSlotModal">✕</button>
+      </div>
+      <p id="assignSlotLabel" class="text-muted text-sm mb-8"></p>
+      <input type="search" id="assignSearchInput" class="input mb-8" placeholder="Filtra modello da posizionare...">
+      <div id="assignCandidatesList" class="assign-list"></div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG: RINOMINA TAVOLI -->
+  <dialog id="tablesModal" class="sheet-dialog">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">🗺️ Nomi dei 6 tavoli</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="tablesModal">✕</button>
+      </div>
+      <form id="tablesForm">
+        <div id="tablesInputsList" class="mb-12"></div>
+        <button type="submit" class="btn btn--full">Salva nomi tavoli</button>
+      </form>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast" role="status" aria-live="polite">
     <span id="toastText"></span>
     <button type="button" id="toastUndoBtn" class="toast__undo hidden">Annulla</button>
   </div>
-  <script type="module" src="/static/js/app.js?v=6.0.7"></script>
+  <script type="module" src="/static/js/app.js?v=6.1.0"></script>
 </body>
 </html>

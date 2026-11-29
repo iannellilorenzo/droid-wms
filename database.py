@@ -97,6 +97,31 @@ class Database:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN specifiche TEXT NOT NULL DEFAULT '{}'")
                 if "note" not in cols:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+                if "tavolo" not in cols:
+                    conn.execute("ALTER TABLE prodotti ADD COLUMN tavolo INTEGER")
+                if "lato" not in cols:
+                    conn.execute("ALTER TABLE prodotti ADD COLUMN lato TEXT")
+                if "posizione" not in cols:
+                    conn.execute("ALTER TABLE prodotti ADD COLUMN posizione INTEGER")
+
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS tavoli (
+                        id INTEGER PRIMARY KEY,
+                        nome TEXT NOT NULL
+                    )
+                    """
+                )
+                default_tavoli = [
+                    (1, "Bancali"),
+                    (2, "Professionali"),
+                    (3, "Ultraportabilità"),
+                    (4, "Gaming"),
+                    (5, "Scuola e Tempo Libero 1"),
+                    (6, "Scuola e Tempo Libero 2"),
+                ]
+                for tid, tname in default_tavoli:
+                    conn.execute("INSERT OR IGNORE INTO tavoli (id, nome) VALUES (?, ?)", (tid, tname))
                 if "updated_at" not in cols:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN updated_at TEXT")
                     conn.execute("UPDATE prodotti SET updated_at = CURRENT_TIMESTAMP WHERE updated_at IS NULL")
@@ -125,7 +150,7 @@ class Database:
     def select_cols(self) -> str:
         return (
             f"id, codice_mw, ean, titolo, specifiche, {self._price_col} AS prezzo, "
-            "giacenza, giacenza_base, esposto, note, updated_at"
+            "giacenza, giacenza_base, esposto, tavolo, lato, posizione, note, updated_at"
         )
 
     @property
@@ -274,13 +299,99 @@ class ProductRepository:
     def set_esposto(self, pid: int, esposto: bool) -> sqlite3.Row:
         with DB_LOCK, self.db.connect() as conn:
             with conn:
-                cur = conn.execute(
-                    "UPDATE prodotti SET esposto = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (1 if esposto else 0, pid),
-                )
+                if esposto:
+                    cur = conn.execute(
+                        "UPDATE prodotti SET esposto = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (pid,),
+                    )
+                else:
+                    cur = conn.execute(
+                        "UPDATE prodotti SET esposto = 0, tavolo = NULL, lato = NULL, posizione = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (pid,),
+                    )
                 if cur.rowcount == 0:
                     raise DomainError("Prodotto non trovato", 404)
                 return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+
+    def list_tavoli(self) -> list[dict[str, Any]]:
+        self.db.ensure_initialized()
+        with DB_LOCK, self.db.connect() as conn:
+            rows = conn.execute("SELECT id, nome FROM tavoli ORDER BY id ASC").fetchall()
+            return [{"id": int(r["id"]), "nome": str(r["nome"])} for r in rows]
+
+    def update_tavoli(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        self.db.ensure_initialized()
+        with DB_LOCK, self.db.connect() as conn:
+            with conn:
+                for it in items:
+                    tid = int(it.get("id") or 0)
+                    nome = str(it.get("nome") or "").strip()
+                    if 1 <= tid <= 6 and nome:
+                        conn.execute("UPDATE tavoli SET nome = ? WHERE id = ?", (nome, tid))
+        return self.list_tavoli()
+
+    def set_posizione(
+        self,
+        pid: int,
+        tavolo: int | None,
+        lato: str | None,
+        posizione: int | None,
+        resolution: str = "check",
+    ) -> dict[str, Any]:
+        self.db.ensure_initialized()
+        with DB_LOCK, self.db.connect() as conn:
+            with conn:
+                prod = conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+                if not prod:
+                    raise DomainError("Prodotto non trovato", 404)
+
+                if tavolo is None:
+                    conn.execute(
+                        "UPDATE prodotti SET tavolo = NULL, lato = NULL, posizione = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (pid,),
+                    )
+                    updated = conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+                    return {"conflict": False, "rows": [updated]}
+
+                if tavolo not in (1, 2, 3, 4, 5, 6) or lato not in ("interna", "esterna") or posizione not in range(1, 9):
+                    raise DomainError("Posizione tavolo non valida", 400)
+
+                occ = conn.execute(
+                    f"SELECT {self.db.select_cols} FROM prodotti WHERE tavolo = ? AND lato = ? AND posizione = ? AND id != ?",
+                    (tavolo, lato, posizione, pid),
+                ).fetchone()
+
+                if occ and resolution == "check":
+                    return {
+                        "conflict": True,
+                        "occupant": {"id": int(occ["id"]), "titolo": str(occ["titolo"])},
+                    }
+
+                affected_ids = [pid]
+                if occ:
+                    occ_id = int(occ["id"])
+                    affected_ids.append(occ_id)
+                    if resolution == "swap":
+                        old_t, old_l, old_p = prod["tavolo"], prod["lato"], prod["posizione"]
+                        conn.execute(
+                            "UPDATE prodotti SET tavolo = ?, lato = ?, posizione = ?, esposto = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                            (old_t, old_l, old_p, 1 if old_t is not None else 0, occ_id),
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE prodotti SET tavolo = NULL, lato = NULL, posizione = NULL, esposto = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                            (occ_id,),
+                        )
+
+                conn.execute(
+                    "UPDATE prodotti SET tavolo = ?, lato = ?, posizione = ?, esposto = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (tavolo, lato, posizione, pid),
+                )
+                rows = [
+                    conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (i,)).fetchone()
+                    for i in affected_ids
+                ]
+                return {"conflict": False, "rows": [r for r in rows if r]}
 
     def set_price(self, pid: int, prezzo: float | None) -> sqlite3.Row:
         with DB_LOCK, self.db.connect() as conn:
