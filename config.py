@@ -27,7 +27,7 @@ _load_dotenv(BASE_DIR / ".env")
 @dataclass(frozen=True)
 class Settings:
     app_title: str = "droid-wms"
-    version: str = "6.0.2"
+    version: str = "6.0.3"
     promoter_name: str = "Lorenzo Iannelli"
     store_name: str = "MediaWorld Bergamo 2, Orio al Serio"
     shift_hours: str = "10:30 - 19:30"
