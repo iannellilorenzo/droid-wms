@@ -36,12 +36,12 @@ LOGIN_HTML = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Login — droid-wms</title>
-  <link rel="stylesheet" href="/static/css/app.css?v=6.0.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=6.0.1">
 </head>
 <body>
   <main class="login-shell">
     <section class="card">
-      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v6.0.0</span></h1>
+      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v6.0.1</span></h1>
       __ERROR__
       <form method="post" action="/login">
         <div class="mb-8">
