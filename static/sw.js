@@ -1,9 +1,9 @@
-const STATIC_CACHE = 'droid-wms-static-v5.0.1';
+const STATIC_CACHE = 'droid-wms-static-v6.0.0';
 const PRECACHE_ASSETS = [
-  '/static/css/app.css?v=5.0.1',
-  '/static/js/api.js?v=5.0.1',
-  '/static/js/scanner.js?v=5.0.1',
-  '/static/js/app.js?v=5.0.1'
+  '/static/css/app.css?v=6.0.0',
+  '/static/js/api.js?v=6.0.0',
+  '/static/js/scanner.js?v=6.0.0',
+  '/static/js/app.js?v=6.0.0'
 ];
 
 self.addEventListener('install', (event) => {

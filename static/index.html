@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#09090b">
-  <title>droid-wms v5.0.1</title>
+  <title>droid-wms v6.0.0</title>
   <link rel="manifest" href="/static/manifest.json">
-  <link rel="stylesheet" href="/static/css/app.css?v=5.0.1">
+  <link rel="stylesheet" href="/static/css/app.css?v=6.0.0">
 </head>
 <body>
   <header class="topbar">
@@ -14,7 +14,7 @@
       <div class="topbar__head">
         <div class="brand">
           <span class="brand__title">droid-wms</span>
-          <span class="brand__ver">v5.0.1</span>
+          <span class="brand__ver">v6.0.0</span>
         </div>
 
         <div class="row">
@@ -24,7 +24,9 @@
             <div id="menuDropdown" class="dropdown hidden">
               <button type="button" class="dropdown__item" data-menu="add-product">+ Aggiungi prodotto</button>
               <button type="button" class="dropdown__item" data-menu="import-csv">Importa / Aggiorna CSV MW</button>
+              <button type="button" class="dropdown__item" data-menu="reports">📊 Report giornaliero</button>
               <button type="button" class="dropdown__item" data-menu="movements">Registro movimenti oggi</button>
+              <button type="button" class="dropdown__item" data-menu="customize">🎨 Personalizza</button>
               <button type="button" class="dropdown__item" data-menu="backups">Backup database</button>
               <button type="button" class="dropdown__item" data-menu="close-day">Chiudi giornata ora</button>
               <button type="button" class="dropdown__item" data-menu="logout">Esci</button>
@@ -34,7 +36,7 @@
       </div>
 
       <div class="mb-8">
-        <input type="search" id="searchInput" class="input" placeholder="Cerca modello, PIM, EAN, CPU, GPU... (premi /)">
+        <input type="search" id="searchInput" class="input" placeholder="Cerca modello, PIM, EAN, CPU, GPU, note... (premi /)">
       </div>
 
       <div class="grid-3">
@@ -65,9 +67,10 @@
           <label class="field-label" for="fTarget">Target</label>
           <select id="fTarget" class="select">
             <option value="">Tutti</option>
-            <option value="all_target">Tutti Target</option>
+            <option value="all_target">Solo Target</option>
+            <option value="no_target">Non Target</option>
             <option value="lenovo">Target Lenovo</option>
-            <option value="hp">Target HP</option>
+            <option value="hp">Target HP (5/7/X)</option>
             <option value="intel">Target Intel 3ª</option>
           </select>
         </div>
@@ -80,7 +83,7 @@
             <select id="fBrand" class="select"><option value="">Tutti i marchi</option></select>
           </div>
           <div>
-            <label class="field-label" for="fGpu">Grafica</label>
+            <label class="field-label" for="fGpu">Scheda Video</label>
             <select id="fGpu" class="select">
               <option value="">Tutte</option>
               <option value="yes">Solo GPU dedicata</option>
@@ -91,24 +94,11 @@
         <div class="grid-3 mb-8">
           <div>
             <label class="field-label" for="fRam">RAM</label>
-            <select id="fRam" class="select">
-              <option value="">Tutte</option>
-              <option value="4 GB">4 GB</option>
-              <option value="8 GB">8 GB</option>
-              <option value="16 GB">16 GB</option>
-              <option value="32 GB">32 GB</option>
-            </select>
+            <select id="fRam" class="select"><option value="">Tutte</option></select>
           </div>
           <div>
-            <label class="field-label" for="fSsd">Archiviazione</label>
-            <select id="fSsd" class="select">
-              <option value="">Tutte</option>
-              <option value="64 GB">64 GB</option>
-              <option value="128 GB">128 GB</option>
-              <option value="256 GB">256 GB</option>
-              <option value="512 GB">512 GB</option>
-              <option value="1 TB">1 TB</option>
-            </select>
+            <label class="field-label" for="fSsd">SSD / Storage</label>
+            <select id="fSsd" class="select"><option value="">Tutte</option></select>
           </div>
           <div>
             <label class="field-label" for="fMaxPrice">Prezzo max (€)</label>
@@ -127,6 +117,70 @@
     </div>
     <section id="productList" class="product-list"></section>
   </main>
+
+  <!-- DIALOG: REPORT GIORNALIERO -->
+  <dialog id="reportsModal" class="sheet-dialog">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Report giornaliero</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="reportsModal">✕</button>
+      </div>
+      <div class="tab-bar">
+        <button type="button" class="tab-btn tab-btn--active" data-report-tab="lenovo">Lenovo</button>
+        <button type="button" class="tab-btn" data-report-tab="intel">Intel 3ª</button>
+        <button type="button" class="tab-btn" data-report-tab="hp">HP</button>
+      </div>
+      <div id="reportContent"></div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG: PERSONALIZZA -->
+  <dialog id="customizeModal" class="sheet-dialog">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Personalizza interfaccia</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="customizeModal">✕</button>
+      </div>
+
+      <div class="mb-12">
+        <label class="field-label">Tema interfaccia</label>
+        <button type="button" id="themeToggleBtn" class="btn btn--secondary btn--full">🌙 Tema Scuro (attivo)</button>
+      </div>
+
+      <div class="mb-8">
+        <label class="field-label">Colore principale (tipo Paint)</label>
+        <div id="paintBox" class="paint-picker__box">
+          <canvas id="paintCanvas" class="paint-picker__canvas" width="320" height="150"></canvas>
+          <div id="paintCursor" class="paint-picker__cursor"></div>
+        </div>
+        <input type="range" id="paintHue" class="paint-picker__hue" min="0" max="359" value="199">
+      </div>
+
+      <div class="row mb-12">
+        <div id="paintSwatch" class="color-swatch"></div>
+        <input type="text" id="paintHexInput" class="input" maxlength="7" placeholder="#38BDF8">
+        <button type="button" class="btn btn--secondary" data-preset-hex="#f472b6">🌸 Rosa</button>
+        <button type="button" class="btn btn--secondary" data-preset-hex="#38bdf8">Reset</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG: NOTE PRODOTTO -->
+  <dialog id="editNoteModal" class="sheet-dialog">
+    <div class="sheet">
+      <div class="sheet__header">
+        <h3 class="sheet__title">Note prodotto</h3>
+        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="editNoteModal">✕</button>
+      </div>
+      <p id="noteProductLabel" class="text-muted text-sm mb-8"></p>
+      <form id="editNoteForm">
+        <div class="mb-12">
+          <textarea id="noteTextarea" class="textarea" placeholder="Scrivi qui una nota (es. ultimo pezzo esposto, scatola in magazzino B...)"></textarea>
+        </div>
+        <button type="submit" class="btn btn--full">Salva nota</button>
+      </form>
+    </div>
+  </dialog>
 
   <!-- DIALOG: SCANNER EAN -->
   <dialog id="eanScanModal" class="sheet-dialog">
@@ -217,19 +271,19 @@
       <form id="addProductForm">
         <div class="mb-8">
           <label class="field-label">Titolo / Modello *</label>
-          <input type="text" name="titolo" class="input" required placeholder="es. LENOVO — IdeaPad Slim 5">
+          <input type="text" name="titolo" class="input" required placeholder="es. HP — OmniBook 5">
         </div>
         <div class="grid-2 mb-8">
           <div>
             <label class="field-label">Codice PIM</label>
-            <input type="text" name="codice_mw" class="input" inputmode="numeric" placeholder="es. 595191">
+            <input type="text" name="codice_mw" class="input" inputmode="numeric" placeholder="es. 589790">
           </div>
           <div>
             <label class="field-label">EAN (facoltativo)</label>
             <input type="text" name="ean" class="input" inputmode="numeric" placeholder="12 o 13 cifre">
           </div>
         </div>
-        <div class="grid-2 mb-12">
+        <div class="grid-2 mb-8">
           <div>
             <label class="field-label">Prezzo (€, opzionale)</label>
             <input type="text" name="prezzo" class="input" inputmode="decimal" placeholder="es. 699,00">
@@ -238,6 +292,10 @@
             <label class="field-label">Giacenza iniziale</label>
             <input type="number" name="giacenza" class="input" min="0" value="1" required>
           </div>
+        </div>
+        <div class="mb-12">
+          <label class="field-label">Note (opzionale)</label>
+          <input type="text" name="note" class="input" placeholder="Note rapide...">
         </div>
         <button type="submit" class="btn btn--full">Crea prodotto</button>
       </form>
@@ -299,6 +357,6 @@
     <button type="button" id="toastUndoBtn" class="toast__undo hidden">Annulla</button>
   </div>
 
-  <script type="module" src="/static/js/app.js?v=5.0.1"></script>
+  <script type="module" src="/static/js/app.js?v=6.0.0"></script>
 </body>
 </html>

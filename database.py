@@ -72,6 +72,7 @@ class Database:
                         giacenza INTEGER NOT NULL DEFAULT 0,
                         giacenza_base INTEGER NOT NULL DEFAULT 0,
                         esposto INTEGER NOT NULL DEFAULT 0,
+                        note TEXT NOT NULL DEFAULT '',
                         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                         updated_at TEXT DEFAULT CURRENT_TIMESTAMP
                     )
@@ -81,7 +82,9 @@ class Database:
                 if "prezzo" not in cols:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN prezzo REAL")
                 if "prezzo_eur" in cols:
-                    conn.execute("UPDATE prodotti SET prezzo = prezzo_eur WHERE (prezzo IS NULL OR prezzo <= 0) AND prezzo_eur IS NOT NULL AND prezzo_eur > 0")
+                    conn.execute(
+                        "UPDATE prodotti SET prezzo = prezzo_eur WHERE (prezzo IS NULL OR prezzo <= 0) AND prezzo_eur IS NOT NULL AND prezzo_eur > 0"
+                    )
                 self._price_col = "prezzo"
 
                 if "giacenza_base" not in cols:
@@ -91,6 +94,8 @@ class Database:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN esposto INTEGER NOT NULL DEFAULT 0")
                 if "specifiche" not in cols:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN specifiche TEXT NOT NULL DEFAULT '{}'")
+                if "note" not in cols:
+                    conn.execute("ALTER TABLE prodotti ADD COLUMN note TEXT NOT NULL DEFAULT ''")
                 if "updated_at" not in cols:
                     conn.execute("ALTER TABLE prodotti ADD COLUMN updated_at TEXT")
                     conn.execute("UPDATE prodotti SET updated_at = CURRENT_TIMESTAMP WHERE updated_at IS NULL")
@@ -119,7 +124,7 @@ class Database:
     def select_cols(self) -> str:
         return (
             f"id, codice_mw, ean, titolo, specifiche, {self._price_col} AS prezzo, "
-            "giacenza, giacenza_base, esposto, updated_at"
+            "giacenza, giacenza_base, esposto, note, updated_at"
         )
 
     @property
@@ -177,16 +182,17 @@ class ProductRepository:
         titolo: str,
         prezzo: float | None,
         giacenza: int,
+        note: str = "",
     ) -> sqlite3.Row:
         try:
             with DB_LOCK, self.db.connect() as conn:
                 with conn:
                     cur = conn.execute(
                         f"""
-                        INSERT INTO prodotti (codice_mw, ean, titolo, specifiche, {self.db.price_column}, giacenza, giacenza_base, esposto)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+                        INSERT INTO prodotti (codice_mw, ean, titolo, specifiche, {self.db.price_column}, giacenza, giacenza_base, esposto, note)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
                         """,
-                        (codice_mw, ean, titolo, json.dumps({}), prezzo, giacenza, giacenza),
+                        (codice_mw, ean, titolo, json.dumps({}), prezzo, giacenza, giacenza, note.strip()),
                     )
                     pid = int(cur.lastrowid)
                     if giacenza > 0:
@@ -293,7 +299,18 @@ class ProductRepository:
         except sqlite3.IntegrityError as exc:
             raise DomainError("Questo EAN è già associato a un altro prodotto", 409) from exc
 
-    def list_recent_movements(self, limit: int = 40) -> list[dict[str, Any]]:
+    def set_note(self, pid: int, note: str) -> sqlite3.Row:
+        with DB_LOCK, self.db.connect() as conn:
+            with conn:
+                cur = conn.execute(
+                    "UPDATE prodotti SET note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (note.strip(), pid),
+                )
+                if cur.rowcount == 0:
+                    raise DomainError("Prodotto non trovato", 404)
+                return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
+
+    def list_recent_movements(self, limit: int = 50) -> list[dict[str, Any]]:
         with DB_LOCK, self.db.connect() as conn:
             rows = conn.execute(
                 """
@@ -306,6 +323,36 @@ class ProductRepository:
                 (limit,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def get_today_sales_rows(self) -> list[dict[str, Any]]:
+        """Restituisce i prodotti con vendite nette positive nella giornata corrente."""
+        with DB_LOCK, self.db.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT p.{self.db.select_cols},
+                       ABS(SUM(m.delta)) AS qty_venduta
+                  FROM movimenti m
+                  JOIN prodotti p ON p.id = m.prodotto_id
+                 WHERE m.motivo != 'creazione'
+                 GROUP BY p.id
+                HAVING SUM(m.delta) < 0
+                 ORDER BY p.titolo ASC
+                """
+            ).fetchall()
+            if rows:
+                return [dict(r) for r in rows]
+
+            # Fallback se la giacenza è stata ridotta direttamente rispetto a giacenza_base
+            fallback = conn.execute(
+                f"""
+                SELECT {self.db.select_cols},
+                       (giacenza_base - giacenza) AS qty_venduta
+                  FROM prodotti
+                 WHERE giacenza_base > giacenza
+                 ORDER BY titolo ASC
+                """
+            ).fetchall()
+            return [dict(r) for r in fallback]
 
 
 db = Database(SETTINGS.db_path, SETTINGS.backup_dir)
