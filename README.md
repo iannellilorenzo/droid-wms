@@ -1,23 +1,32 @@
-# droid-wms (v5.0.4)
+# droid-wms (v6.1.2)
 
-Gestionale mobile-first (PWA) per il controllo inventario, giacenze, prezzi e prodotti target in punto vendita MediaWorld, progettato per girare localmente su Android (**Termux**) ed essere esposto in HTTPS tramite tunnel **ngrok**.
+Gestionale mobile-first (PWA) per il controllo inventario, giacenze, prezzi, esposizione in corsia e prodotti target in punto vendita **MediaWorld Bergamo 2 — Orio al Serio**, progettato per girare localmente su Android (**Termux** su Samsung Galaxy S22) ed essere esposto in HTTPS tramite tunnel **ngrok**.
 
 ---
 
 ## Caratteristiche principali
 
-- **Architettura modulare (v5.x):** separazione netta tra controller HTTP (`Starlette`), repository SQLite (`WAL` mode + ledger movimenti), servizi di dominio e frontend vanilla ES6.
+- **Architettura modulare (v6.x):** separazione netta tra controller HTTP (`Starlette`), repository SQLite (`WAL` mode + ledger movimenti + tabella tavoli), servizi di dominio (`catalog`, `csv_importer`, `reports`, `auth`) e frontend vanilla ES6.
+- **Mappa Esposizione dall'Alto (UCS Orizzontale) & Pulsante `📍 Dov'è`:**
+  - Layout top-down orizzontale fedele al reparto: **Smart Bar** sull'ala sinistra (testo dal basso verso l'alto), **Monitor** sull'ala destra (testo dall'alto verso il basso) e 6 tavoli centrali su 2 file con corridoio in mezzo (*Professionali*, *Gaming*, *Scuola e Tempo Libero 2* sopra; *Bancali*, *Ultraportabilità*, *Scuola e Tempo Libero 1* sotto).
+  - Ogni tavolo gestisce 2 file (**Interna** sul corridoio ed **Esterna**) con **8 lucine interattive** per fila e nomi personalizzabili.
+  - **Segnalazione cromatica live collegata a ricerca e filtri:** lucine **blu** sugli slot occupati quando non ci sono filtri attivi; lucine **verdi** sui modelli che corrispondono alla ricerca/filtri e **rosse** sugli slot occupati da altri modelli.
+  - **Gestione conflitti e sincronizzazione `ESPOSTO`:** assegnare una lucina imposta automaticamente `ESPOSTO: SÌ`, mentre impostare `ESPOSTO: NO` spegne e azzera la posizione; in caso di slot già occupato, l'app chiede conferma per **scambiare** i due PC oppure **sostituire** liberando il vecchio.
 - **UI Ottimistica & Surgical DOM Patching:** le variazioni di quantità (`+1` / `-1`) e lo stato `ESPOSTO` reagiscono istantaneamente aggiornando solo la singola card interessata, senza ricostruire l'intera lista né alterare lo scroll.
-- **Ledger movimenti con funzione Annulla (Undo):** ogni variazione di giacenza viene tracciata su SQLite (`movimenti`) con possibilità di annullamento immediato dal toast o consultazione nello storico giornaliero.
+- **Ricerca istantanea e filtro rapido variazioni:** ricerca multi-termine con matching per prefisso su singola lettera e matching compatto senza spazi (es. `slim5`, `omnibook5`), oltre all'attivazione diretta del filtro variazioni (`+n` / `-n`) dalle card.
+- **Report Giornalieri pronti da copiare:** generazione automatica dei riepiloghi vendite suddivisi per **Lenovo**, **Intel 3ª Serie** e **HP** (*OmniBook 5*, *OmniBook 7*, *OmniBook X*, *Altri HP* con calcolo della media prezzo).
+- **Tema Chiaro/Scuro & Paint Color Picker a 4 target:** personalizzazione cromatica locale con selettore HSV stile Paint applicabile separatamente a **Colore Principale**, **Esposto / Target**, **Variazione `−`** e **Variazione `+`**.
+- **Ledger movimenti con funzione Annulla (Undo):** ogni variazione di giacenza viene tracciata su SQLite (`movimenti`) con possibilità di annullamento immediato dal toast.
 - **Scanner EAN multi-browser con validazione GTIN:**
   - Rilevamento live nativo tramite `BarcodeDetector` su Chrome/Chromium.
   - Fallback automatico su **Firefox e Safari** tramite `@zxing/library` (caricato on-demand) e acquisizione da scatto fotografico (`<input capture="environment">`).
   - Verifica matematica del check-digit **Modulo-10** (EAN-13, EAN-8, UPC-A) per prevenire letture errate.
-- **Classificazione automatica Target (badge smeraldo):**
+- **Classificazione automatica Target & Parser multi-marca:**
   - **Target Lenovo:** Notebook *Yoga*, *IdeaPad Slim 5*, gaming *LOQ* / *Legion* e Tablet target codificati (*Yoga Tab Plus*, *Idea Tab Pro*, *Yoga Tab*).
-  - **Target HP:** gamma *HP OmniBook*.
+  - **Target HP:** gamma *HP OmniBook 5 / 7 / X* (escluso *OmniBook 3*).
   - **Target Intel 3ª serie:** processori *Intel Core* e *Core Ultra* serie 300.
-- **Importazione CSV idempotente:** rilevamento automatico del separatore (`;` o `,`), aggiornamento giacenze/specifiche per PIM o EAN e preservazione di prezzi e stato esposto esistenti.
+  - Estrazione automatica di RAM, SSD, pollici display e GPU dedicata su Lenovo, HP (inclusi HyperX/Omen/Victus), Asus, Acer, Samsung, MSI, Apple e Dell.
+- **Importazione CSV idempotente:** rilevamento automatico del separatore (`;` o `,`), aggiornamento giacenze/specifiche per PIM o EAN e preservazione di prezzi, note, stato esposto e posizioni esistenti.
 - **Sicurezza & Persistenza:**
   - Autenticazione con cookie firmati HMAC-SHA256 (durata 10 anni con spunta *"Ricorda questo dispositivo per sempre"*).
   - Credenziali salvate esclusivamente come hash salted (`scrypt`) in `.env` con permessi `600`.
@@ -32,23 +41,24 @@ Gestionale mobile-first (PWA) per il controllo inventario, giacenze, prezzi e pr
 ~/gestionale-mw/
 ├── app.py                     # Controller HTTP (Starlette), routing, middleware sicurezza
 ├── config.py                  # Configurazione immutabile (dataclass) e regole Target
-├── database.py                # Connection manager SQLite WAL, ProductRepository, ledger e backup
+├── database.py                # Connection manager SQLite WAL, ProductRepository, tavoli e backup
 ├── services/
 │   ├── auth.py                # Sessioni HMAC, verifica hash scrypt, rate-limit, guardie CSRF
-│   ├── catalog.py             # Checksum GTIN/EAN, parser hardware da titoli MW, regole Target
-│   └── csv_importer.py        # Parser e importazione idempotente CSV MediaWorld
+│   ├── catalog.py             # Checksum GTIN/EAN, parser hardware multi-marca, regole Target
+│   ├── csv_importer.py        # Parser e importazione idempotente CSV MediaWorld
+│   └── reports.py             # Generatore report giornalieri Lenovo, Intel 3ª e HP
 ├── tests/
 │   └── test_wms.py            # Suite di test automatici (unittest)
 ├── static/
-│   ├── index.html             # Markup semantico PWA con <dialog> nativi
+│   ├── index.html             # Markup semantico PWA con <dialog> nativi e vista Mappa UCS
 │   ├── manifest.json          # Manifest PWA standalone
 │   ├── sw.js                  # Service Worker (Network-First per HTML/API, Cache-First asset)
 │   ├── css/
-│   │   └── app.css            # Cascade layers (@layer) e Design Tokens CSS
+│   │   └── app.css            # Cascade layers (@layer), Design Tokens CSS, tema chiaro/scuro e mappa
 │   └── js/
 │       ├── api.js             # Client fetch centralizzato con header CSRF
 │       ├── scanner.js         # Classe BarcodeScanner (BarcodeDetector + ZXing + foto)
-│       └── app.js             # State management, event delegation e DOM patching
+│       └── app.js             # State management, DOM patching, mappa luci e Paint picker
 ├── backups/                   # Backup automatici SQLite (rotazione ultimi 30 file)
 └── .env                       # Segreti e hash credenziali (non tracciato da Git)
 ```
@@ -156,15 +166,20 @@ cd ~/gestionale-mw
 
 | Metodo | Endpoint | Descrizione |
 | :--- | :--- | :--- |
-| `GET` | `/api/products` | Restituisce l'intero inventario serializzato con metadati hardware e flag Target |
+| `GET` | `/api/products` | Restituisce l'intero inventario serializzato con metadati hardware, posizione e flag Target |
 | `POST` | `/api/products` | Crea un nuovo prodotto in inventario |
 | `DELETE` | `/api/products/{id}` | Elimina definitivamente un prodotto |
 | `POST` | `/api/qty/{id}` | Incrementa o decrementa la giacenza (`delta`) e registra il movimento |
 | `POST` | `/api/undo/{mid}` | Annulla un movimento specifico ripristinando la giacenza precedente |
 | `GET` | `/api/movements` | Elenca gli ultimi movimenti registrati nella giornata |
-| `POST` | `/api/esposto/{id}` | Aggiorna lo stato di esposizione (`true` / `false`) |
+| `GET` | `/api/reports` | Genera i report giornalieri formattati per Lenovo, Intel 3ª e HP |
+| `POST` | `/api/esposto/{id}` | Aggiorna lo stato di esposizione (`true` / `false`, azzerando tavolo/slot se `false`) |
+| `GET` | `/api/tavoli` | Restituisce l'elenco dei 6 tavoli del reparto con i rispettivi nomi |
+| `POST` | `/api/tavoli` | Aggiorna i nomi personalizzati dei 6 tavoli |
+| `POST` | `/api/posizione/{id}` | Assegna tavolo, fila e lucina (`1`–`8`) gestendo scambio o sostituzione in caso di conflitto |
 | `POST` | `/api/price/{id}` | Aggiorna o azzera (`N/A`) il prezzo del prodotto |
 | `POST` | `/api/ean/{id}` | Valida (Modulo-10) e salva il codice EAN sul prodotto |
+| `POST` | `/api/note/{id}` | Salva o aggiorna le note testuali sul prodotto |
 | `POST` | `/api/import-csv` | Importa e sincronizza un file CSV esportato da MediaWorld |
 | `GET` | `/api/backups` | Elenca i backup SQLite disponibili |
 | `POST` | `/api/close-day` | Verifica il PIN, crea un backup, rimuove gli articoli a `0` e azzera i delta |
@@ -175,4 +190,4 @@ cd ~/gestionale-mw
 
 Questo software è un progetto **FOSS (Free and Open Source Software)** progettato e realizzato in collaborazione con **Gemini** (Google AI), adottando un approccio di *vibe coding* iterativo orientato alla qualità architetturale, alla sicurezza e alla manutenibilità del codice.
 
-L'intero ciclo di sviluppo — dalla definizione dei requisiti operativi sul campo fino al refactoring modulare (`v5.x`), alla scrittura della suite di test e alla stesura della documentazione — è frutto della sinergia tra direzione umana e pair programming assistito da intelligenza artificiale, mantenendo piena trasparenza verso la community open source.
+L'intero ciclo di sviluppo — dalla definizione dei requisiti operativi sul campo fino al refactoring modulare (`v6.x`), alla progettazione della mappa UCS orizzontale, alla scrittura della suite di test e alla stesura della documentazione — è frutto della sinergia tra direzione umana e pair programming assistito da intelligenza artificiale, mantenendo piena trasparenza verso la community open source.
