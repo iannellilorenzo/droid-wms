@@ -36,12 +36,12 @@ LOGIN_HTML = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Login — droid-wms</title>
-  <link rel="stylesheet" href="/static/css/app.css?v=6.0.1">
+  <link rel="stylesheet" href="/static/css/app.css?v=6.0.2">
 </head>
 <body>
   <main class="login-shell">
     <section class="card">
-      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v6.0.1</span></h1>
+      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v6.0.2</span></h1>
       __ERROR__
       <form method="post" action="/login">
         <div class="mb-8">
@@ -65,11 +65,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' https://cdn.jsdelivr.net; "
+            "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
             "style-src 'self'; "
             "img-src 'self' blob: data:; "
             "media-src 'self' blob:; "

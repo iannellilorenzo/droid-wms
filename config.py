@@ -27,7 +27,7 @@ _load_dotenv(BASE_DIR / ".env")
 @dataclass(frozen=True)
 class Settings:
     app_title: str = "droid-wms"
-    version: str = "6.0.1"
+    version: str = "6.0.2"
     promoter_name: str = ""
     store_name: str = ""
     shift_hours: str = ""
