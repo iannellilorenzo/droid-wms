@@ -24,6 +24,13 @@ export class BarcodeScanner {
     this.stream = null;
     this.active = false;
     this._zxingPromise = null;
+    // Ogni stop() apre una nuova "sessione": le operazioni async partite prima (permesso
+    // fotocamera, caricamento ZXing, decodifica foto) capiscono di essere state annullate.
+    this._session = 0;
+  }
+
+  _isCurrent(session) {
+    return session === this._session;
   }
 
   static extractValidEan(rawValue) {
@@ -84,6 +91,7 @@ export class BarcodeScanner {
 
   async startLive() {
     this.stop();
+    const session = this._session;
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       this.onStatus('Fotocamera live non disponibile: usa "Scatta foto" oppure inserisci l’EAN a mano.');
@@ -97,20 +105,29 @@ export class BarcodeScanner {
       this.onStatus('Caricamento scanner Firefox/Safari...');
       try {
         ZXing = await this.ensureZxing();
+        if (!this._isCurrent(session)) return false;
         this.onStatus('');
       } catch {
+        if (!this._isCurrent(session)) return false;
         this.onStatus('Scanner live offline non disponibile su questo browser: usa "Scatta foto" o digita l’EAN.');
         return false;
       }
     }
 
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       });
-      this.videoEl.srcObject = this.stream;
+      if (!this._isCurrent(session)) {
+        // il modal è stato chiuso mentre il browser chiedeva il permesso: spegni subito
+        stream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
+      this.stream = stream;
+      this.videoEl.srcObject = stream;
       await this.videoEl.play();
+      if (!this._isCurrent(session)) return false;
       this.active = true;
 
       if (hasNative) {
@@ -120,6 +137,8 @@ export class BarcodeScanner {
       }
       return true;
     } catch {
+      if (!this._isCurrent(session)) return false;
+      this.stop();
       this.onStatus('Permesso fotocamera negato: usa "Scatta foto" oppure inserisci l’EAN manualmente.');
       return false;
     }
@@ -176,6 +195,7 @@ export class BarcodeScanner {
   }
 
   async decodeImageFile(file) {
+    const session = this._session;
     this.onStatus('Analisi immagine in corso...');
     const objectUrl = URL.createObjectURL(file);
     try {
@@ -203,6 +223,7 @@ export class BarcodeScanner {
         raw = this.decodeCanvasWithZxing(ZXing, canvas);
       }
 
+      if (!this._isCurrent(session)) return;
       const ean = BarcodeScanner.extractValidEan(raw);
       if (!ean) {
         this.onStatus('Nessun codice EAN valido rilevato nella foto: avvicinati al cartellino o digita il codice.');
@@ -211,6 +232,7 @@ export class BarcodeScanner {
       this.onStatus('');
       await this.onDetected(ean);
     } catch {
+      if (!this._isCurrent(session)) return;
       this.onStatus('Codice non leggibile dalla foto: riprova con più luce o digita l’EAN.');
     } finally {
       URL.revokeObjectURL(objectUrl);
@@ -218,6 +240,7 @@ export class BarcodeScanner {
   }
 
   stop() {
+    this._session += 1;
     this.active = false;
     if (this.stream) {
       this.stream.getTracks().forEach((track) => track.stop());

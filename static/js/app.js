@@ -5,6 +5,7 @@ const TARGET_LABELS = { lenovo: 'TARGET LENOVO', hp: 'TARGET HP', intel: 'TARGET
 const THEME_STORAGE_KEY = 'droid_wms_ui_prefs_v1';
 const MAP_ZOOM_STORAGE_KEY = 'droid_wms_map_zoom_v1';
 const ASSIGN_MAX_RESULTS = 30;
+const MAX_CSV_BYTES = 5 * 1024 * 1024; // allineato a services/csv_importer.py
 const DEFAULT_TAVOLI = [
   { id: 1, nome: 'Bancali' },
   { id: 2, nome: 'Professionali' },
@@ -1187,12 +1188,21 @@ function bindEvents() {
     ev.preventDefault();
     const fi = document.getElementById('csvFileInput');
     if (!fi.files || !fi.files[0]) return;
+    if (fi.files[0].size > MAX_CSV_BYTES) {
+      showToast(`File CSV troppo grande (max ${MAX_CSV_BYTES / (1024 * 1024)} MB)`);
+      return;
+    }
     const fd = new FormData();
     fd.append('file', fi.files[0]);
     try {
       const res = await apiRequest('/api/import-csv', { method: 'POST', body: fd });
       await loadProducts(); ev.target.reset(); closeDialog('importCsvModal');
-      showToast(`Importati: ${res.inseriti} nuovi, ${res.aggiornati} aggiornati`);
+      let msg = `Importati: ${res.inseriti} nuovi, ${res.aggiornati} aggiornati`;
+      if (res.errori) {
+        msg += ` • ${res.errori} righe scartate (${(res.dettagli_errori || [])[0] || 'vedi console'})`;
+        console.warn('Import CSV: righe scartate', res.dettagli_errori);
+      }
+      showToast(msg);
     } catch (err) { showToast(err.message); }
   });
 

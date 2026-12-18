@@ -559,5 +559,86 @@ class TestCatalogEdgeCases(unittest.TestCase):
                 self.assertEqual(parse_price(raw), expected)
 
 
+class TestCsvImport(unittest.TestCase):
+    HEADER = "Codice PIM;EAN;Marchio;Modello;Sigla completa;Giacenza;Prezzo EUR;Esposti\n"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.test_db = Database(base / "test.db", base / "backups")
+        self.test_db.init_schema()
+        self.repo = ProductRepository(self.test_db)
+        self._orig_db = importer_module.db
+        importer_module.db = self.test_db
+
+    def tearDown(self):
+        importer_module.db = self._orig_db
+        self.tmp.cleanup()
+
+    def _rows(self):
+        with raw_conn(self.test_db.db_path) as conn:
+            return conn.execute("SELECT codice_mw, titolo, giacenza, giacenza_base, prezzo FROM prodotti ORDER BY codice_mw").fetchall()
+
+    def test_cp1252_and_header_spaces(self):
+        text = " Codice PIM ;EAN ; Marchio;Modello;Sigla completa;Giacenza ;Prezzo EUR;Esposti\n"
+        text += "400001;;LENOVO;IdeaPad Slim 5 – Grigio;LEN IPS5 U5 16 512;3;1.299;SI\n"
+        summary = import_inventory_csv(text.encode("cp1252"))
+        self.assertEqual((summary.inseriti, summary.errori), (1, 0))
+        rows = self._rows()
+        self.assertEqual(rows[0][0], "400001")
+        self.assertIn("IdeaPad Slim 5 – Grigio", rows[0][1])
+        self.assertEqual((rows[0][2], rows[0][4]), (3, 1299.0))
+
+    def test_bad_row_is_skipped_not_the_whole_import(self):
+        self.repo.create(codice_mw="400010", ean="0821844656341", titolo="Esistente A", prezzo=500.0, giacenza=1)
+        self.repo.create(codice_mw="400012", ean=None, titolo="Esistente B", prezzo=600.0, giacenza=1)
+        text = self.HEADER
+        text += "400011;;HP;OmniBook 5;HP OMNIB5;2;700;\n"
+        # PIM del prodotto B con l'EAN del prodotto A: viola l'unicità dell'EAN
+        text += "400012;0821844656341;HP;OmniBook 7;HP OMNIB7;1;900;\n"
+        text += "400013;;HP;OmniBook X;HP OMNIBX;4;1.099,00;\n"
+        summary = import_inventory_csv(text.encode("utf-8"))
+        self.assertEqual((summary.inseriti, summary.aggiornati, summary.errori), (2, 0, 1))
+        self.assertIn("Riga 3", summary.dettagli_errori[0])
+        self.assertIn("già usato", summary.dettagli_errori[0])
+        rows = {r[0]: r for r in self._rows()}
+        self.assertEqual(sorted(rows), ["400010", "400011", "400012", "400013"])
+        self.assertEqual(rows["400012"][1], "Esistente B")  # riga scartata: B non è stato toccato
+        self.assertEqual(rows["400013"][4], 1099.0)
+
+    def test_update_keeps_today_delta(self):
+        pid = int(self.repo.create(codice_mw="400020", ean=None, titolo="PC", prezzo=500.0, giacenza=5)["id"])
+        self.repo.adjust_quantity(pid, -2)  # oggi: giacenza 3, base 5, delta -2
+        summary = import_inventory_csv((self.HEADER + "400020;;ACER;Aspire;ACER A15;10;;\n").encode("utf-8"))
+        self.assertEqual(summary.aggiornati, 1)
+        codice, _titolo, giacenza, base, prezzo = self._rows()[0]
+        self.assertEqual((giacenza, base, giacenza - base), (10, 12, -2))
+        self.assertEqual(prezzo, 500.0)  # prezzo vuoto nel CSV: resta quello esistente
+
+    def test_import_is_atomic_on_unexpected_errors(self):
+        text = self.HEADER + "400030;;ACER;Aspire;A;1;;\n400031;;ACER;Swift;B;1;;\n"
+        original = importer_module._import_row
+        calls = {"n": 0}
+
+        def flaky(conn, row):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise sqlite3.OperationalError("disco pieno")
+            return original(conn, row)
+
+        importer_module._import_row = flaky
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                import_inventory_csv(text.encode("utf-8"))
+        finally:
+            importer_module._import_row = original
+        self.assertEqual(self._rows(), [])
+
+    def test_too_large_file_is_rejected(self):
+        with self.assertRaises(DomainError) as ctx:
+            import_inventory_csv(b"x" * (importer_module.MAX_CSV_BYTES + 1))
+        self.assertEqual(ctx.exception.status_code, 413)
+
+
 if __name__ == "__main__":
     unittest.main()

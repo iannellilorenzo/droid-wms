@@ -28,7 +28,7 @@ from services.auth import (
     verify_close_pin,
 )
 from services.catalog import normalize_ean, normalize_pim, parse_price, serialize_product
-from services.csv_importer import import_inventory_csv
+from services.csv_importer import MAX_CSV_BYTES, import_inventory_csv
 from services.reports import build_daily_reports
 
 LOGIN_HTML = """<!doctype html>
@@ -338,12 +338,23 @@ async def api_update_note(request: Request) -> JSONResponse:
 
 @require_auth
 async def api_import_csv(request: Request) -> JSONResponse:
+    too_big = DomainError(f"File CSV troppo grande (max {MAX_CSV_BYTES // (1024 * 1024)} MB)", 413)
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    # margine per le intestazioni multipart; il controllo vero è sui byte letti
+    if declared > MAX_CSV_BYTES + 64 * 1024:
+        raise too_big
+
     form = await request.form()
     upload = form.get("file")
     if not upload or not hasattr(upload, "read"):
         raise DomainError("Seleziona un file CSV valido", 400)
 
-    raw_bytes = await upload.read()
+    raw_bytes = await upload.read(MAX_CSV_BYTES + 1)
+    if len(raw_bytes) > MAX_CSV_BYTES:
+        raise too_big
     summary = await asyncio.to_thread(import_inventory_csv, raw_bytes)
     return JSONResponse(
         {
@@ -351,6 +362,8 @@ async def api_import_csv(request: Request) -> JSONResponse:
             "inseriti": summary.inseriti,
             "aggiornati": summary.aggiornati,
             "saltati": summary.saltati,
+            "errori": summary.errori,
+            "dettagli_errori": list(summary.dettagli_errori),
         }
     )
 
