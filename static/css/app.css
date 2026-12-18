@@ -461,6 +461,11 @@
     cursor: pointer;
   }
 
+  .stepper__btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
   .stepper__val {
     min-width: 32px;
     text-align: center;

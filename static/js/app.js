@@ -462,8 +462,20 @@ function renderCardHtml(p) {
 
 function updateStatsSummary(items = getFilteredProducts()) {
   const totalPcs = items.reduce((acc, p) => acc + p.giacenza, 0);
-  const espostiCount = items.filter((p) => p.esposto).length;
-  el.stats.textContent = `${items.length} modelli • ${totalPcs} pz • ${espostiCount} esposti`;
+  const esposti = items.filter((p) => p.esposto);
+  const onTable = esposti.filter((p) => p.tavolo && p.lato && p.posizione).length;
+  const toPlace = esposti.length - onTable;
+  const placement = esposti.length ? ` (${onTable} sul tavolo${toPlace ? `, ${toPlace} da posizionare` : ''})` : '';
+  el.stats.textContent = `${items.length} modelli • ${totalPcs} pz • ${esposti.length} esposti${placement}`;
+}
+
+function openPriceDialog(product) {
+  state.activeProductId = product.id;
+  el.priceProductLabel.textContent = product.titolo;
+  el.priceInput.value = product.prezzo !== null ? String(product.prezzo).replace('.', ',') : '';
+  openDialog('editPriceModal');
+  el.priceInput.focus();
+  el.priceInput.select();
 }
 
 function updateFilterBadge() {
@@ -569,17 +581,26 @@ function renderMapInspector() {
     return;
   }
 
+  // Azioni rapide direttamente dalla mappa: niente più giro dalla lista per vendere o correggere il prezzo
+  const delta = prod.delta_oggi ? `<span class="text-sm text-muted">oggi ${prod.delta_oggi > 0 ? '+' : ''}${prod.delta_oggi}</span>` : '';
   el.mapInspector.innerHTML = `
     <div class="mb-8 text-sm">${locHeader}</div>
-    <div class="row row--between">
-      <div>
-        <strong>${escapeHtml(prod.titolo)}</strong><br>
-        <span class="text-muted text-sm">${formatPrice(prod.prezzo)} • Giacenza: <strong>${prod.giacenza} pz</strong></span>
-      </div>
+    <div class="mb-8"><strong>${escapeHtml(prod.titolo)}</strong></div>
+    <div class="row row--between mb-8">
       <div class="row">
-        <button type="button" class="btn btn--secondary btn--sm" data-inspect-move="${prod.id}">Sposta</button>
-        <button type="button" class="btn btn--danger btn--sm" data-inspect-clear="${prod.id}">Spegni</button>
+        <span class="esposto-pill esposto-pill--active">ESPOSTO: SÌ</span>
+        <button type="button" class="card__price ${prod.prezzo === null ? 'card__price--na' : ''}" data-inspect-price="${prod.id}">${formatPrice(prod.prezzo)}</button>
       </div>
+      <div class="stepper">
+        ${delta}
+        <button type="button" class="stepper__btn" data-inspect-qty="-1" data-pid="${prod.id}" aria-label="Giacenza meno uno" ${prod.giacenza <= 0 ? 'disabled' : ''}>−</button>
+        <span class="stepper__val">${prod.giacenza}</span>
+        <button type="button" class="stepper__btn" data-inspect-qty="1" data-pid="${prod.id}" aria-label="Giacenza più uno">+</button>
+      </div>
+    </div>
+    <div class="row">
+      <button type="button" class="btn btn--secondary btn--sm" data-inspect-move="${prod.id}">Sposta</button>
+      <button type="button" class="btn btn--danger btn--sm" data-inspect-clear="${prod.id}">Spegni (esposto NO)</button>
     </div>`;
 }
 
@@ -836,14 +857,7 @@ async function handleCardAction(action, id) {
     case 'inc': await handleOptimisticQty(product, 1); break;
     case 'dec': await handleOptimisticQty(product, -1); break;
     case 'toggle-esposto': await handleOptimisticEsposto(product); break;
-    case 'edit-price':
-      state.activeProductId = id;
-      el.priceProductLabel.textContent = product.titolo;
-      el.priceInput.value = product.prezzo !== null ? String(product.prezzo).replace('.', ',') : '';
-      openDialog('editPriceModal');
-      el.priceInput.focus();
-      el.priceInput.select();
-      break;
+    case 'edit-price': openPriceDialog(product); break;
     case 'edit-note':
       state.activeProductId = id;
       el.noteProductLabel.textContent = product.titolo;
@@ -963,6 +977,18 @@ function bindEvents() {
   el.mapInspector.addEventListener('click', async (ev) => {
     if (ev.target.id === 'mapAssignBtn' && state.selectedMapSlot) {
       openAssignSlotModal(state.selectedMapSlot);
+      return;
+    }
+    const qtyBtn = ev.target.closest('[data-inspect-qty]');
+    if (qtyBtn) {
+      const prod = state.products.find((p) => p.id === Number(qtyBtn.dataset.pid));
+      if (prod) await handleOptimisticQty(prod, Number(qtyBtn.dataset.inspectQty));
+      return;
+    }
+    const priceId = ev.target.dataset.inspectPrice;
+    if (priceId) {
+      const prod = state.products.find((p) => p.id === Number(priceId));
+      if (prod) openPriceDialog(prod);
       return;
     }
     const moveId = ev.target.dataset.inspectMove;
