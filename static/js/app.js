@@ -727,7 +727,11 @@ function renderActiveReportTab() {
   const data = state.reportData;
   if (!data) return;
   document.querySelectorAll('[data-report-tab]').forEach((btn) => btn.classList.toggle('tab-btn--active', btn.dataset.reportTab === state.activeReportTab));
-  const metaHtml = `<div class="report-meta"><strong>${escapeHtml(data.meta.promoter)}</strong> • ${escapeHtml(data.meta.store)}<br><span class="text-muted">Data: ${escapeHtml(data.meta.date)} • Orario: ${escapeHtml(data.meta.hours)}</span></div>`;
+  const stale = Number(data.meta.movimenti_giorni_precedenti || 0);
+  const staleHtml = stale > 0
+    ? `<div class="conflict-box text-sm mb-12">⚠️ Ci sono ${stale} movimenti di giorni precedenti non chiusi: non sono conteggiati qui. Usa "Chiudi giornata" per azzerarli.</div>`
+    : '';
+  const metaHtml = `${staleHtml}<div class="report-meta"><strong>${escapeHtml(data.meta.promoter)}</strong> • ${escapeHtml(data.meta.store)}<br><span class="text-muted">Data: ${escapeHtml(data.meta.date)} • Orario: ${escapeHtml(data.meta.hours)}</span></div>`;
   if (state.activeReportTab === 'lenovo' || state.activeReportTab === 'intel') {
     const block = data[state.activeReportTab];
     const itemsHtml = block.items.length

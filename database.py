@@ -265,12 +265,22 @@ class Database:
                 ", ".join(missing_triggers) or "nessuno",
             )
 
+    PRODUCT_COLUMNS = (
+        "id", "codice_mw", "ean", "titolo", "specifiche", "prezzo", "giacenza", "giacenza_base",
+        "esposto", "tavolo", "lato", "posizione", "note", "updated_at",
+    )
+
+    def cols(self, alias: str | None = None) -> str:
+        """Colonne prodotto per SELECT, tutte qualificate con l'alias se indicato."""
+        prefix = f"{alias}." if alias else ""
+        return ", ".join(
+            f"{prefix}{self._price_col} AS prezzo" if col == "prezzo" else f"{prefix}{col}"
+            for col in self.PRODUCT_COLUMNS
+        )
+
     @property
     def select_cols(self) -> str:
-        return (
-            f"id, codice_mw, ean, titolo, specifiche, {self._price_col} AS prezzo, "
-            "giacenza, giacenza_base, esposto, tavolo, lato, posizione, note, updated_at"
-        )
+        return self.cols()
 
     @property
     def price_column(self) -> str:
@@ -462,8 +472,19 @@ class ProductRepository:
                 prod = conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
                 if not prod:
                     raise DomainError("Prodotto non più esistente", 404)
+                if mov["motivo"] == "creazione":
+                    raise DomainError("La creazione di un prodotto non si annulla: elimina il prodotto", 409)
 
-                restored = max(0, int(prod["giacenza"] or 0) - int(mov["delta"]))
+                current = int(prod["giacenza"] or 0)
+                if current != int(mov["giacenza_dopo"]):
+                    # Dopo questo movimento la giacenza è cambiata (altri +/-, import CSV, altro dispositivo):
+                    # annullarlo ora darebbe un numero sbagliato, meglio dirlo chiaramente.
+                    raise DomainError(
+                        f"Annullamento non possibile: dopo questo movimento la giacenza è cambiata "
+                        f"({mov['giacenza_dopo']} → {current} pz). Correggi con i pulsanti −/+",
+                        409,
+                    )
+                restored = int(mov["giacenza_prima"])
                 conn.execute(
                     "UPDATE prodotti SET giacenza = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                     (restored, pid),
@@ -572,7 +593,9 @@ class ProductRepository:
                         old_t, old_l, old_p = prod["tavolo"], prod["lato"], prod["posizione"]
                         conn.execute(
                             "UPDATE prodotti SET tavolo = ?, lato = ?, posizione = ?, esposto = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                            (old_t, old_l, old_p, 1 if old_t is not None else 0, occ_id),
+                            # Se il prodotto spostato non aveva una posizione, l'occupante resta
+                            # esposto ma "da posizionare" (prima veniva segnato come non esposto).
+                            (old_t, old_l, old_p, 1, occ_id),
                         )
                     else:
                         conn.execute(
@@ -645,35 +668,38 @@ class ProductRepository:
             return [dict(r) for r in rows]
 
     def get_today_sales_rows(self) -> list[dict[str, Any]]:
-        """Restituisce i prodotti con vendite nette positive nella giornata corrente."""
+        """Prodotti con vendite nette (somma dei movimenti negativa) nella giornata locale corrente.
+
+        Conta solo i movimenti di oggi (ora locale): se la giornata precedente non è stata chiusa
+        i suoi movimenti non finiscono nel report. Niente più fallback su giacenza_base, che con
+        giornate non chiuse o import CSV produceva numeri falsati.
+        """
         self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT p.{self.db.select_cols},
-                       ABS(SUM(m.delta)) AS qty_venduta
+                SELECT {self.db.cols("p")},
+                       -SUM(m.delta) AS qty_venduta
                   FROM movimenti m
                   JOIN prodotti p ON p.id = m.prodotto_id
                  WHERE m.motivo != 'creazione'
+                   AND date(m.created_at, 'localtime') = date('now', 'localtime')
                  GROUP BY p.id
                 HAVING SUM(m.delta) < 0
                  ORDER BY p.titolo ASC
                 """
             ).fetchall()
-            if rows:
-                return [dict(r) for r in rows]
+            return [dict(r) for r in rows]
 
-            # Fallback se la giacenza è stata ridotta direttamente rispetto a giacenza_base
-            fallback = conn.execute(
-                f"""
-                SELECT {self.db.select_cols},
-                       (giacenza_base - giacenza) AS qty_venduta
-                  FROM prodotti
-                 WHERE giacenza_base > giacenza
-                 ORDER BY titolo ASC
-                """
-            ).fetchall()
-            return [dict(r) for r in fallback]
+    def count_previous_days_movements(self) -> int:
+        """Movimenti registrati prima di oggi (giornata precedente non chiusa)."""
+        self.db.ensure_initialized()
+        with DB_LOCK, self.db.connect() as conn:
+            return int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM movimenti WHERE date(created_at, 'localtime') < date('now', 'localtime')"
+                ).fetchone()[0]
+            )
 
 
 db = Database(SETTINGS.db_path, SETTINGS.backup_dir)

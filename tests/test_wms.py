@@ -396,5 +396,77 @@ class TestAppSecurity(unittest.TestCase):
                     app_module._optional_int(bad, "tavolo")
 
 
+class TestSalesReportAndUndo(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.test_db = Database(base / "test.db", base / "backups")
+        self.test_db.init_schema()
+        self.repo = ProductRepository(self.test_db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _new(self, pim, qty=5, titolo=None, prezzo=500.0):
+        return int(self.repo.create(codice_mw=pim, ean=None, titolo=titolo or f"PC {pim}", prezzo=prezzo, giacenza=qty)["id"])
+
+    def test_sales_only_today_net_and_qualified_columns(self):
+        a, b, c = self._new("300001"), self._new("300002"), self._new("300003")
+        self.repo.adjust_quantity(a, -3)
+        self.repo.adjust_quantity(a, 1)    # rettifica: vendute nette 2
+        self.repo.adjust_quantity(b, -1)
+        self.repo.adjust_quantity(b, 2)    # netto positivo: non è una vendita
+        self.repo.adjust_quantity(c, -2)
+        with raw_conn(self.test_db.db_path) as conn:
+            # le vendite di c risalgono a due giorni fa (giornata non chiusa)
+            conn.execute("UPDATE movimenti SET created_at = datetime('now', '-2 days') WHERE prodotto_id = ? AND motivo != 'creazione'", (c,))
+
+        rows = {r["id"]: r for r in self.repo.get_today_sales_rows()}
+        self.assertEqual(set(rows), {a})
+        self.assertEqual(rows[a]["qty_venduta"], 2)
+        self.assertEqual(rows[a]["prezzo"], 500.0)
+        self.assertEqual(rows[a]["codice_mw"], "300001")
+        self.assertEqual(self.repo.count_previous_days_movements(), 1)
+
+        report = build_daily_reports(self.repo.get_today_sales_rows(), previous_days_movements=1)
+        self.assertEqual(report["meta"]["movimenti_giorni_precedenti"], 1)
+
+    def test_no_fallback_on_giacenza_base(self):
+        a = self._new("300004")
+        with raw_conn(self.test_db.db_path) as conn:
+            conn.execute("UPDATE prodotti SET giacenza = 1 WHERE id = ?", (a,))
+        self.assertEqual(self.repo.get_today_sales_rows(), [])
+
+    def test_undo_restores_and_refuses_when_stock_changed(self):
+        pid = self._new("300005", qty=0)
+        _, plus = self.repo.adjust_quantity(pid, 1)
+        _, minus = self.repo.adjust_quantity(pid, -1)
+        with self.assertRaises(DomainError) as ctx:
+            self.repo.undo_movement(plus)
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(self.repo.get_by_id(pid)["giacenza"], 0)
+
+        row = self.repo.undo_movement(minus)
+        self.assertEqual(row["giacenza"], 1)
+        row = self.repo.undo_movement(plus)
+        self.assertEqual(row["giacenza"], 0)
+
+    def test_undo_creation_is_refused(self):
+        pid = self._new("300006", qty=3)
+        with raw_conn(self.test_db.db_path) as conn:
+            mid = conn.execute("SELECT id FROM movimenti WHERE prodotto_id = ? AND motivo = 'creazione'", (pid,)).fetchone()[0]
+        with self.assertRaises(DomainError):
+            self.repo.undo_movement(mid)
+        self.assertEqual(self.repo.get_by_id(pid)["giacenza"], 3)
+
+    def test_swap_with_unplaced_product_keeps_occupant_exposed(self):
+        a, b = self._new("300007"), self._new("300008")
+        self.repo.set_posizione(b, 5, "interna", 2, "check")
+        self.repo.set_posizione(a, 5, "interna", 2, "swap")
+        pa, pb = self.repo.get_by_id(a), self.repo.get_by_id(b)
+        self.assertEqual((pa["tavolo"], pa["lato"], pa["posizione"]), (5, "interna", 2))
+        self.assertEqual((pb["tavolo"], pb["esposto"]), (None, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

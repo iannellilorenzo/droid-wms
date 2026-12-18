@@ -25,7 +25,7 @@ def _clean_model_label(row: dict[str, Any], brand: str) -> str:
     return first_part or titolo
 
 
-def build_daily_reports(sales_rows: list[dict[str, Any]]) -> dict[str, Any]:
+def build_daily_reports(sales_rows: list[dict[str, Any]], previous_days_movements: int = 0) -> dict[str, Any]:
     today_str = date.today().strftime("%d/%m/%Y")
     header = (
         f"Promoter: {SETTINGS.promoter_name}\n"
@@ -119,6 +119,7 @@ def build_daily_reports(sales_rows: list[dict[str, Any]]) -> dict[str, Any]:
             "store": SETTINGS.store_name,
             "date": today_str,
             "hours": SETTINGS.shift_hours,
+            "movimenti_giorni_precedenti": int(previous_days_movements),
         },
         "lenovo": {
             "items": lenovo_items,

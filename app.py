@@ -261,7 +261,8 @@ async def api_list_movements(request: Request) -> JSONResponse:
 @require_auth
 async def api_daily_reports(request: Request) -> JSONResponse:
     sales_rows = await asyncio.to_thread(products_repo.get_today_sales_rows)
-    return JSONResponse(build_daily_reports(sales_rows))
+    stale = await asyncio.to_thread(products_repo.count_previous_days_movements)
+    return JSONResponse(build_daily_reports(sales_rows, previous_days_movements=stale))
 
 
 @require_auth
