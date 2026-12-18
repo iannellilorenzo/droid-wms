@@ -128,8 +128,13 @@
     </div>
 
     <section id="storeMapView" class="store-map-wrap hidden">
-      <div class="store-map-scroll">
-        <div class="store-map">
+      <div class="map-toolbar">
+        <span id="mapScrollHint" class="map-toolbar__hint">⇆ Scorri la mappa di lato</span>
+        <button type="button" id="mapZoomBtn" class="btn btn--secondary btn--sm" aria-pressed="false">🔍 Lucine grandi</button>
+      </div>
+      <div id="mapFrame" class="store-map-frame">
+      <div id="mapScroll" class="store-map-scroll">
+        <div id="storeMap" class="store-map">
           <div class="store-wing store-wing--smartbar"><span>SMART BAR</span></div>
 
           <div class="store-tables-grid">
@@ -140,6 +145,14 @@
 
           <div class="store-wing store-wing--monitor"><span>MONITOR</span></div>
         </div>
+      </div>
+      </div>
+
+      <div class="map-legend" aria-label="Legenda lucine">
+        <span class="map-legend__item"><span class="map-led map-led--legend map-led--blue"></span>Occupata</span>
+        <span class="map-legend__item"><span class="map-led map-led--legend map-led--green"></span>Corrisponde ai filtri</span>
+        <span class="map-legend__item"><span class="map-led map-led--legend map-led--red"></span>Non corrisponde</span>
+        <span class="map-legend__item"><span class="map-led map-led--legend"></span>Libera</span>
       </div>
 
       <div id="mapInspector" class="map-inspector">
@@ -179,8 +192,18 @@
         <button type="button" id="themeToggleBtn" class="btn btn--secondary btn--full">🌙 Tema Scuro (attivo)</button>
       </div>
 
+      <div class="mb-12">
+        <label class="field-label">Elemento da colorare</label>
+        <div class="grid-2" id="colorTargetTabs">
+          <button type="button" class="tab-btn tab-btn--active" data-color-target="accent">🎨 Principale</button>
+          <button type="button" class="tab-btn" data-color-target="esposto">🟢 Esposto / Target</button>
+          <button type="button" class="tab-btn" data-color-target="neg">➖ Variazione −</button>
+          <button type="button" class="tab-btn" data-color-target="pos">➕ Variazione +</button>
+        </div>
+      </div>
+
       <div class="mb-8">
-        <label class="field-label">Colore principale (tipo Paint)</label>
+        <label class="field-label">Colore (tipo Paint)</label>
         <div id="paintBox" class="paint-picker__box">
           <canvas id="paintCanvas" class="paint-picker__canvas" width="320" height="150"></canvas>
           <div id="paintCursor" class="paint-picker__cursor"></div>
@@ -195,15 +218,6 @@
         <button type="button" class="btn btn--secondary" id="resetColorsBtn">Reset</button>
       </div>
     </div>
-      <div class="mb-8">
-        <label class="field-label">Elemento da colorare</label>
-        <div class="grid-2" id="colorTargetTabs">
-          <button type="button" class="tab-btn tab-btn--active" data-color-target="accent">🎨 Principale</button>
-          <button type="button" class="tab-btn" data-color-target="esposto">🟢 Esposto / Target</button>
-          <button type="button" class="tab-btn" data-color-target="neg">➖ Variazione −</button>
-          <button type="button" class="tab-btn" data-color-target="pos">➕ Variazione +</button>
-        </div>
-      </div>
   </dialog>
 
   <!-- DIALOG: NOTE PRODOTTO -->
@@ -410,7 +424,7 @@
 
       <div class="mb-12">
         <label class="field-label">Fila del tavolo</label>
-        <div class="tab-bar">
+        <div class="tab-bar tab-bar--2">
           <button type="button" id="locSideInterna" class="tab-btn tab-btn--active" data-loc-side="interna">Fila Interna (Corridoio)</button>
           <button type="button" id="locSideEsterna" class="tab-btn" data-loc-side="esterna">Fila Esterna</button>
         </div>

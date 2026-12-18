@@ -3,6 +3,7 @@ import { BarcodeScanner } from './scanner.js?v=6.1.3';
 
 const TARGET_LABELS = { lenovo: 'TARGET LENOVO', hp: 'TARGET HP', intel: 'TARGET INTEL 3ª' };
 const THEME_STORAGE_KEY = 'droid_wms_ui_prefs_v1';
+const MAP_ZOOM_STORAGE_KEY = 'droid_wms_map_zoom_v1';
 const DEFAULT_TAVOLI = [
   { id: 1, nome: 'Bancali' },
   { id: 2, nome: 'Professionali' },
@@ -34,6 +35,11 @@ const el = {
   mapRowTop: document.getElementById('mapRowTop'),
   mapRowBottom: document.getElementById('mapRowBottom'),
   mapInspector: document.getElementById('mapInspector'),
+  mapFrame: document.getElementById('mapFrame'),
+  mapScroll: document.getElementById('mapScroll'),
+  storeMap: document.getElementById('storeMap'),
+  mapZoomBtn: document.getElementById('mapZoomBtn'),
+  mapScrollHint: document.getElementById('mapScrollHint'),
   viewListBtn: document.getElementById('viewListBtn'),
   viewMapBtn: document.getElementById('viewMapBtn'),
   stats: document.getElementById('statsText'),
@@ -456,6 +462,42 @@ function renderStoreMap(filteredItems) {
     </div>`).join('');
 
   renderMapInspector();
+  requestAnimationFrame(updateMapScrollHints);
+}
+
+// Ombre ai bordi e suggerimento "scorri" solo quando la mappa è più larga dello schermo
+function updateMapScrollHints() {
+  const box = el.mapScroll;
+  if (!box) return;
+  const maxScroll = box.scrollWidth - box.clientWidth;
+  const scrollable = maxScroll > 4;
+  el.mapFrame.classList.toggle('store-map-frame--more-left', scrollable && box.scrollLeft > 4);
+  el.mapFrame.classList.toggle('store-map-frame--more-right', scrollable && box.scrollLeft < maxScroll - 4);
+  el.mapScrollHint.classList.toggle('map-toolbar__hint--hidden', !scrollable);
+}
+
+function applyMapZoom(enabled, { persist = false } = {}) {
+  el.storeMap.classList.toggle('store-map--zoom', enabled);
+  el.mapZoomBtn.setAttribute('aria-pressed', String(enabled));
+  el.mapZoomBtn.textContent = enabled ? '🔍 Mappa intera' : '🔍 Lucine grandi';
+  if (persist) {
+    try {
+      localStorage.setItem(MAP_ZOOM_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // storage pieno o disabilitato: la preferenza vale solo per questa sessione
+    }
+  }
+  requestAnimationFrame(updateMapScrollHints);
+}
+
+function initMapZoom() {
+  let enabled = false;
+  try {
+    enabled = localStorage.getItem(MAP_ZOOM_STORAGE_KEY) === '1';
+  } catch {
+    enabled = false;
+  }
+  applyMapZoom(enabled);
 }
 
 function renderMapInspector() {
@@ -791,6 +833,12 @@ function bindEvents() {
     renderList();
   });
 
+  el.mapZoomBtn.addEventListener('click', () => {
+    applyMapZoom(!el.storeMap.classList.contains('store-map--zoom'), { persist: true });
+  });
+  el.mapScroll.addEventListener('scroll', updateMapScrollHints, { passive: true });
+  window.addEventListener('resize', updateMapScrollHints);
+
   el.mapView.addEventListener('click', (ev) => {
     const led = ev.target.closest('[data-map-slot]');
     if (!led) return;
@@ -1066,5 +1114,6 @@ if ('serviceWorker' in navigator) {
 }
 
 initUiPreferences();
+initMapZoom();
 bindEvents();
 loadProducts().catch(renderLoadError);
