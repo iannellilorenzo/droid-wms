@@ -135,6 +135,40 @@ class TestRepositoryAndReports(unittest.TestCase):
         self.assertEqual(omni5_sec["prezzi_mancanti"], 0)
         self.assertIn("Media prezzo OmniBook 5: € 800,00 (per pezzo venduto: € 750,00)", reports["hp"]["text"])
 
+    def test_tavoli_defaults_rename_and_validation(self):
+        tavoli = self.repo.list_tavoli()
+        self.assertEqual([t["id"] for t in tavoli], [1, 2, 3, 4, 5, 6])
+        self.assertTrue(all(t["nome"] for t in tavoli))
+        updated = self.repo.update_tavoli([
+            {"id": 1, "nome": "  Gaming Pro  "},      # spazi tolti
+            {"id": 2, "nome": "X" * 100},              # troncato
+            {"id": 3, "nome": "   "},                  # vuoto: ignorato
+            {"id": 7, "nome": "Fuori range"},          # id inesistente: ignorato
+            {"id": "abc", "nome": "id non numerico"},  # ignorato, niente 500
+            "non un oggetto",                          # ignorato, niente 500
+        ])
+        by_id = {t["id"]: t["nome"] for t in updated}
+        self.assertEqual(by_id[1], "Gaming Pro")
+        self.assertEqual(by_id[2], "X" * 40)
+        self.assertEqual(by_id[3], tavoli[2]["nome"])
+        self.assertEqual(len(updated), 6)
+        # Riavvio (init_schema di nuovo): i nomi personalizzati non tornano ai default
+        self.test_db.init_schema()
+        self.assertEqual(self.repo.list_tavoli()[0]["nome"], "Gaming Pro")
+
+    def test_set_posizione_rejects_invalid_slots(self):
+        pid = int(self.repo.create(codice_mw="589810", ean=None, titolo="PC slot", prezzo=None, giacenza=1)["id"])
+        for tavolo, lato, pos in ((7, "interna", 1), (1, "sopra", 1), (1, "interna", 0), (1, "interna", 9)):
+            with self.subTest(tavolo=tavolo, lato=lato, pos=pos):
+                with self.assertRaises(DomainError) as ctx:
+                    self.repo.set_posizione(pid, tavolo, lato, pos)
+                self.assertEqual(ctx.exception.status_code, 400)
+        with self.assertRaises(DomainError):
+            self.repo.set_posizione(pid, 1, "interna", 1, resolution="sovrascrivi")
+        with self.assertRaises(DomainError) as ctx:
+            self.repo.set_posizione(999999, 1, "interna", 1)
+        self.assertEqual(ctx.exception.status_code, 404)
+
     def test_movements_list_today_with_undo_flag(self):
         p = int(self.repo.create(codice_mw="589800", ean=None, titolo="PC movimenti", prezzo=500.0, giacenza=5)["id"])
         self.repo.adjust_quantity(p, -1)

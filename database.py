@@ -16,6 +16,7 @@ from config import SETTINGS
 DB_LOCK = threading.RLock()
 
 BACKUP_KEEP = 30
+TABLE_NAME_MAX = 40
 # Solo i backup automatici (<prefisso>_AAAAMMGG_HHMMSS[_n].db) partecipano alla rotazione:
 # quelli manuali o pre-migrazione (es. inventario_PRE_V610_..., pre_vincoli_...) non vengono mai cancellati.
 ROTATING_BACKUP_RE = re.compile(r"^(?:auto|chiusura|inventario)_\d{8}_\d{6}(?:_\d+)?\.db$")
@@ -526,8 +527,14 @@ class ProductRepository:
         with DB_LOCK, self.db.connect() as conn:
             with conn:
                 for it in items:
-                    tid = int(it.get("id") or 0)
-                    nome = str(it.get("nome") or "").strip()
+                    if not isinstance(it, dict):
+                        continue  # prima un elemento non-oggetto faceva fallire tutto con un 500
+                    try:
+                        tid = int(it.get("id") or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    # Nome limitato: un nome lunghissimo deformava la mappa
+                    nome = str(it.get("nome") or "").strip()[:TABLE_NAME_MAX]
                     if 1 <= tid <= 6 and nome:
                         conn.execute("UPDATE tavoli SET nome = ? WHERE id = ?", (nome, tid))
         return self.list_tavoli()

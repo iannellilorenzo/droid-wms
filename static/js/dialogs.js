@@ -99,7 +99,7 @@ export function openTablesDialog() {
   document.getElementById('tablesInputsList').innerHTML = state.tavoli.map((t) => `
     <div class="mb-8">
       <label class="field-label">Tavolo ${t.id}</label>
-      <input type="text" class="input" data-table-id="${t.id}" value="${escapeHtml(t.nome)}" required>
+      <input type="text" class="input" data-table-id="${t.id}" value="${escapeHtml(t.nome)}" maxlength="40" required>
     </div>`).join('');
   openDialog('tablesModal');
 }
