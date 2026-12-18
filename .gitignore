@@ -20,3 +20,7 @@ venv/
 # Log ruotati dagli script di avvio
 *.log.*
 *.prev.log
+
+# Revoca sessioni ("Esci da tutti i dispositivi")
+.session_epoch
+.session_epoch.tmp

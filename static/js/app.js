@@ -1084,6 +1084,13 @@ function bindEvents() {
       case 'backups': await openBackupDialog(); break;
       case 'close-day': openDialog('closeDayModal'); break;
       case 'logout': await apiRequest('/api/logout', { method: 'POST' }); window.location.href = '/login'; break;
+      case 'logout-all':
+        if (!window.confirm('Disconnettere TUTTI i dispositivi, compreso questo? Servirà di nuovo la password su ognuno (utile se un telefono è stato perso).')) break;
+        try {
+          await apiRequest('/api/logout-all', { method: 'POST' });
+          window.location.href = '/login';
+        } catch (err) { showToast(err.message); }
+        break;
     }
   });
 

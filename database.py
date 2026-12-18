@@ -97,6 +97,11 @@ class Database:
         finally:
             conn.close()
 
+    def ping(self) -> None:
+        """Lettura minima per /health: solleva un'eccezione se il DB non risponde."""
+        with self.connect() as conn:
+            conn.execute("SELECT 1 FROM prodotti LIMIT 1").fetchall()
+
     def init_schema(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.backup_dir.mkdir(parents=True, exist_ok=True)

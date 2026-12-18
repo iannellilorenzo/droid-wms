@@ -396,6 +396,76 @@ class TestAppSecurity(unittest.TestCase):
                     app_module._optional_int(bad, "tavolo")
 
 
+class TestAuthAndHealth(unittest.TestCase):
+    def setUp(self):
+        from config import SETTINGS
+        self.tmp = tempfile.TemporaryDirectory()
+        self.settings = SETTINGS
+        self._orig_epoch_file = SETTINGS.session_epoch_file
+        object.__setattr__(SETTINGS, "session_epoch_file", Path(self.tmp.name) / ".session_epoch")
+
+    def tearDown(self):
+        object.__setattr__(self.settings, "session_epoch_file", self._orig_epoch_file)
+        self.tmp.cleanup()
+
+    def test_legacy_tokens_stay_valid_until_revoked(self):
+        from services import auth
+        legacy = auth._sign(f"admin:{int(time.time()) + 3600}")  # formato prima della v6.2.0
+        current = auth.create_session_token()
+        self.assertTrue(auth.verify_session_token(legacy))
+        self.assertTrue(auth.verify_session_token(current))
+
+        self.assertEqual(auth.revoke_all_sessions(), 1)
+        self.assertFalse(auth.verify_session_token(legacy))
+        self.assertFalse(auth.verify_session_token(current))
+        self.assertTrue(auth.verify_session_token(auth.create_session_token()))
+
+    def test_tampered_or_expired_tokens_are_rejected(self):
+        from services import auth
+        token = auth.create_session_token()
+        self.assertFalse(auth.verify_session_token(token[:-1] + ("0" if token[-1] != "0" else "1")))
+        self.assertFalse(auth.verify_session_token(auth._sign(f"admin:{int(time.time()) - 1}:0")))
+        self.assertFalse(auth.verify_session_token(auth._sign(f"guest:{int(time.time()) + 60}:0")))
+        self.assertFalse(auth.verify_session_token(None))
+
+    def test_only_salted_hashes_are_accepted(self):
+        from werkzeug.security import generate_password_hash
+        from services import auth
+        self.assertTrue(auth._verify_secret("segreta", generate_password_hash("segreta")))
+        self.assertFalse(auth._verify_secret("segreta", "segreta"))  # in chiaro nel .env
+        import hashlib
+        self.assertFalse(auth._verify_secret("segreta", hashlib.sha256(b"segreta").hexdigest()))
+        self.assertFalse(auth._verify_secret("segreta", ""))
+
+    def test_rate_limit_is_per_key(self):
+        from services import auth
+        for _ in range(auth.MAX_ATTEMPTS):
+            auth.record_failed_login("pin:10.0.0.9")
+        self.assertFalse(auth.check_rate_limit("pin:10.0.0.9"))
+        self.assertTrue(auth.check_rate_limit("login:10.0.0.9"))
+        auth.clear_failed_logins("pin:10.0.0.9")
+        self.assertTrue(auth.check_rate_limit("pin:10.0.0.9"))
+
+    def test_health_reports_db_state(self):
+        import asyncio
+        import json as _json
+        import app as app_module
+        base = Path(self.tmp.name)
+        good = Database(base / "ok.db", base / "backups")
+        good.init_schema()
+        orig = app_module.db
+        try:
+            app_module.db = good
+            resp = asyncio.run(app_module.health(TestAppSecurity._request("/health")))
+            self.assertEqual((resp.status_code, _json.loads(resp.body)), (200, {"status": "ok", "db": "ok"}))
+            app_module.db = Database(base / "vuoto.db", base / "backups")  # nessuna tabella
+            resp = asyncio.run(app_module.health(TestAppSecurity._request("/health")))
+            self.assertEqual(resp.status_code, 503)
+            self.assertNotIn("prodotti", resp.body.decode())
+        finally:
+            app_module.db = orig
+
+
 class TestSalesReportAndUndo(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -20,10 +20,12 @@ from database import DomainError, db, products_repo
 from services.auth import (
     check_rate_limit,
     clear_failed_logins,
+    client_key,
     create_session_token,
     is_authenticated,
     record_failed_login,
     require_auth,
+    revoke_all_sessions,
     verify_app_password,
     verify_close_pin,
 )
@@ -139,7 +141,7 @@ async def page_login(request: Request) -> Response:
 
 
 async def action_login(request: Request) -> Response:
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = client_key(request, "login")
     if not check_rate_limit(client_ip):
         return RedirectResponse(url="/login?err=rate", status_code=303)
 
@@ -165,6 +167,25 @@ async def action_logout(request: Request) -> JSONResponse:
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(SETTINGS.session_cookie_name)
     return resp
+
+
+@require_auth
+async def action_logout_all(request: Request) -> JSONResponse:
+    """Invalida i cookie di tutti i dispositivi (anche questo): serve se un telefono va perso."""
+    await asyncio.to_thread(revoke_all_sessions)
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(SETTINGS.session_cookie_name)
+    return resp
+
+
+async def health(request: Request) -> JSONResponse:
+    """Diagnostica per watchdog: nessun dato, solo se server e database rispondono."""
+    headers = {"Cache-Control": "no-store"}
+    try:
+        await asyncio.to_thread(db.ping)
+    except Exception:  # noqa: BLE001 - qualunque errore DB = servizio non pronto
+        return JSONResponse({"status": "error", "db": "error"}, status_code=503, headers=headers)
+    return JSONResponse({"status": "ok", "db": "ok"}, headers=headers)
 
 
 @require_auth
@@ -397,8 +418,14 @@ async def api_download_backup(request: Request) -> Response:
 async def api_close_day(request: Request) -> JSONResponse:
     data = await _read_json(request)
     pin = str(data.get("pin") or "").strip()
+    # Il PIN ha poche combinazioni: stesso limite di tentativi del login
+    pin_key = client_key(request, "pin")
+    if not check_rate_limit(pin_key):
+        raise DomainError("Troppi tentativi con PIN errato: riprova tra qualche minuto", 429)
     if not verify_close_pin(pin):
+        record_failed_login(pin_key)
         raise DomainError("PIN errato", 403)
+    clear_failed_logins(pin_key)
 
     backup_path = await asyncio.to_thread(db.close_day_and_reset)
     return JSONResponse({"ok": True, "backup": backup_path.name})
@@ -408,6 +435,8 @@ routes = [
     Route("/login", page_login, methods=["GET"]),
     Route("/login", action_login, methods=["POST"]),
     Route("/api/logout", action_logout, methods=["POST"]),
+    Route("/api/logout-all", action_logout_all, methods=["POST"]),
+    Route("/health", health, methods=["GET"]),
     Route("/", page_index, methods=["GET"]),
     Route("/sw.js", service_worker, methods=["GET"]),
     Route("/api/products", api_list_products, methods=["GET"]),
