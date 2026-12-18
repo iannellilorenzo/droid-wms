@@ -1,5 +1,5 @@
-import { apiRequest } from './api.js';
-import { BarcodeScanner } from './scanner.js';
+import { apiRequest } from './api.js?v=6.1.3';
+import { BarcodeScanner } from './scanner.js?v=6.1.3';
 
 const TARGET_LABELS = { lenovo: 'TARGET LENOVO', hp: 'TARGET HP', intel: 'TARGET INTEL 3ª' };
 const THEME_STORAGE_KEY = 'droid_wms_ui_prefs_v1';
@@ -1043,10 +1043,24 @@ function bindEvents() {
   });
 }
 
+function renderLoadError(err) {
+  const message = err && err.message ? err.message : 'Errore sconosciuto';
+  el.stats.textContent = 'Inventario non caricato';
+  el.mapView.classList.add('hidden');
+  el.list.classList.remove('hidden');
+  el.list.innerHTML = `
+    <div class="card">
+      <p class="text-amber text-sm mb-12">Impossibile caricare l'inventario: ${escapeHtml(message)}</p>
+      <button type="button" id="reloadAppBtn" class="btn btn--full">Ricarica pagina</button>
+    </div>`;
+  document.getElementById('reloadAppBtn').addEventListener('click', () => window.location.reload());
+  showToast(message);
+}
+
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').then((reg) => reg.update()).catch(() => {});
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => reg.update()).catch(() => {});
 }
 
 initUiPreferences();
 bindEvents();
-loadProducts().catch((err) => showToast(err.message));
+loadProducts().catch(renderLoadError);
