@@ -1,6 +1,16 @@
-# droid-wms (v6.1.3)
+# droid-wms (v6.1.4)
 
 Gestionale mobile-first (PWA) per il controllo inventario, giacenze, prezzi, esposizione in corsia e prodotti target in punto vendita di elettronica, progettato per girare localmente su Android (**Termux** su Samsung Galaxy S22) ed essere esposto in HTTPS tramite tunnel **ngrok**.
+
+### Novità v6.1.4 (dati affidabili e usabilità in negozio)
+
+- **Report vendite solo di oggi:** conta le vendite nette del giorno, esclude le creazioni prodotto e avvisa se ci sono movimenti di giorni precedenti non chiusi. *Annulla* rifiuta le creazioni e i movimenti superati da modifiche successive; lo scambio di posizione non perde più lo stato *esposto*.
+- **Catalogo più preciso:** i pollici non vengono più confusi con la RAM (es. "16 512 ... 15" ora è 15″), riconosce le sigle tablet ("13P", "8+256WF", RAM 6 GB), le AIO e i Tower senza schermo; il Target Lenovo comprende solo gli *Slim 5* (non più l'IdeaPad 5i); bucket e Target HP coincidono; GPU con Ti/SUPER/XT e Arc serie B; "1.299" nei CSV vale 1299 €.
+- **Mappa leggibile anche senza colori:** lucine piene, con anello, tratteggiate o vuote, con legenda; selezione visibile anche nel tema chiaro; area di tocco più ampia; pulsante *Lucine grandi* con scorrimento laterale.
+- **Colori personalizzati sempre leggibili:** il testo nei colori scelti viene corretto automaticamente per il contrasto (4.5:1) sul tema attivo.
+- **Posiziona PC dalla mappa:** chiede conferma se il PC è già esposto altrove e non sovrascrive più uno slot occupato nel frattempo.
+- **Import CSV robusto:** una riga in conflitto viene scartata da sola (con motivo nel messaggio) invece di bloccare tutto, file Excel in Windows-1252 supportati, intestazioni con spazi, variazione di oggi mantenuta, limite 5 MB.
+- **Varie:** la fotocamera si spegne anche se chiudi lo scanner mentre chiede il permesso; copia PIM/report con alternativa se gli appunti non sono disponibili; la lista si aggiorna coerente con i filtri dopo una modifica; dialog *Personalizza* sistemato; CSS della mappa nei layer.
 
 ### Novità v6.1.3 (stabilità e sicurezza)
 

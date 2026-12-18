@@ -13,7 +13,7 @@
  *  - Nessun fallback offline per la navigazione: offline vale la pagina di
  *    errore del browser, non una copia vecchia dell'app.
  */
-const CACHE_NAME = 'droid-wms-static-v6.1.3';
+const CACHE_NAME = 'droid-wms-static-v6.1.4';
 const STATIC_PREFIX = '/static/';
 const NETWORK_ONLY_PATHS = ['/login', '/sw.js'];
 

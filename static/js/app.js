@@ -1,5 +1,5 @@
-import { apiRequest } from './api.js?v=6.1.3';
-import { BarcodeScanner } from './scanner.js?v=6.1.3';
+import { apiRequest } from './api.js?v=6.1.4';
+import { BarcodeScanner } from './scanner.js?v=6.1.4';
 
 const TARGET_LABELS = { lenovo: 'TARGET LENOVO', hp: 'TARGET HP', intel: 'TARGET INTEL 3ª' };
 const THEME_STORAGE_KEY = 'droid_wms_ui_prefs_v1';
