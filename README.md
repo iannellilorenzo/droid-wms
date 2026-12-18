@@ -113,39 +113,62 @@ EOF
 
 ### 3. Configurazione DNS per ngrok su Android
 
-Poiché Android non espone `/etc/resolv.conf`, configura i DNS per Termux:
+Poiché Android non espone `/etc/resolv.conf`, configura i DNS per Termux (anche IPv6, per le reti dati solo-IPv6). Lo script di avvio lo rifà a ogni boot:
 
 ```bash
-printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > $PREFIX/etc/resolv.conf
+printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 2606:4700:4700::1111\nnameserver 2001:4860:4860::8888\n" > $PREFIX/etc/resolv.conf
 ```
 
 ---
 
 ## Avvio automatico (Termux:Boot + tmux)
 
-Lo script `~/.termux/boot/start-wms.sh` avvia all'accensione del dispositivo sia il server Uvicorn (`127.0.0.1:8000`) sia il tunnel ngrok in due sessioni `tmux` separate (`server` e `tunnel`):
+Lo script `~/.termux/boot/start-wms.sh` avvia all'accensione del dispositivo sia il server Uvicorn (`127.0.0.1:8000`) sia il tunnel ngrok in due sessioni `tmux` separate (`server` e `tunnel`). Entrambi girano dentro `scripts/wms-loop.sh`, che li riavvia in caso di crash scrivendo i log **in append** (`server.log`, `ngrok.log`) con rotazione a 1 MiB in `*.prev.log`: il traceback di un crash non viene più sovrascritto al riavvio. `SSL_CERT_FILE` punta al CA bundle di Termux, così ngrok sotto `termux-chroot` non segnala più `x509: certificate signed by unknown authority`.
+
+In `~/.termux/boot/` deve esserci **solo** questo script (Termux:Boot li esegue tutti): il vecchio `start-gestionale.sh` è archiviato in `~/.termux/boot-disabled/`.
 
 ```bash
 mkdir -p ~/.termux/boot
 cat << 'EOF' > ~/.termux/boot/start-wms.sh
 #!/data/data/com.termux/files/usr/bin/sh
-export PATH="$HOME:$HOME/.local/bin:/data/data/com.termux/files/usr/bin:$PATH"
+# droid-wms: avvio automatico (Termux:Boot) di server Uvicorn e tunnel ngrok in tmux.
+# Rilanciabile a mano in qualsiasi momento: ~/.termux/boot/start-wms.sh
+APP_DIR="$HOME/gestionale-mw"
+PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export PATH="$HOME:$HOME/.local/bin:$PREFIX/bin:$PATH"
+
+# DNS per ngrok sotto termux-chroot. Anche IPv6: su reti solo-IPv6 (dati
+# mobili) 8.8.8.8 risulta "network is unreachable" e il tunnel resta giù.
+printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 2606:4700:4700::1111\nnameserver 2001:4860:4860::8888\n" > "$PREFIX/etc/resolv.conf"
+
+# CA bundle per ngrok (Go) sotto termux-chroot: evita
+# "x509: certificate signed by unknown authority" nel controllo aggiornamenti.
+export SSL_CERT_FILE="$PREFIX/etc/tls/cert.pem"
+
 termux-wake-lock
 sshd 2>/dev/null
 
 tmux kill-session -t server 2>/dev/null
 tmux kill-session -t tunnel 2>/dev/null
 
-tmux new-session -d -s server 'cd ~/gestionale-mw && while true; do ./venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000 --no-access-log > ~/gestionale-mw/server.log 2>&1; sleep 2; done'
-tmux new-session -d -s tunnel 'while true; do /data/data/com.termux/files/usr/bin/ngrok http --log=stdout --url=IL-TUO-DOMINIO.ngrok-free.dev 8000 > ~/gestionale-mw/ngrok.log 2>&1; sleep 3; done'
+# Log in append con rotazione a 1 MiB (*.prev.log): i crash non cancellano più il traceback.
+tmux new-session -d -s server "cd $APP_DIR && exec sh $APP_DIR/scripts/wms-loop.sh $APP_DIR/server.log 2 ./venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000 --no-access-log"
+tmux new-session -d -s tunnel "cd $APP_DIR && exec sh $APP_DIR/scripts/wms-loop.sh $APP_DIR/ngrok.log 3 env SSL_CERT_FILE=$SSL_CERT_FILE termux-chroot $PREFIX/bin/ngrok http --log=stdout --url=IL-TUO-DOMINIO.ngrok-free.dev 8000"
 EOF
-chmod +x ~/.termux/boot/start-wms.sh
+chmod 700 ~/.termux/boot/start-wms.sh
 ```
 
 Per avviare o riavviare manualmente i servizi in qualsiasi momento:
 
 ```bash
 ~/.termux/boot/start-wms.sh
+```
+
+Per riavviare solo il server (es. dopo un aggiornamento del codice), lasciando attivo il tunnel:
+
+```bash
+tmux kill-session -t server
+tmux new-session -d -s server "cd ~/gestionale-mw && exec sh scripts/wms-loop.sh ~/gestionale-mw/server.log 2 ./venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000 --no-access-log"
 ```
 
 ---
