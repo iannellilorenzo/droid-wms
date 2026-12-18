@@ -8,3 +8,15 @@ backups/
 inventario.db
 security.json
 venv/
+
+# SQLite: DB live, file WAL/SHM/journal e qualsiasi copia .db
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Log ruotati dagli script di avvio
+*.log.*
+*.prev.log
