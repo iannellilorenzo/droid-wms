@@ -9,25 +9,49 @@ from database import parse_specs_json
 
 # Lenovo
 RE_LENOVO_YOGA = re.compile(r"\b(?:yoga|yslim\w*)\b", re.IGNORECASE)
-RE_LENOVO_SLIM5 = re.compile(r"(?:ideapad\s*slim\s*5|ip\s*slim\s*5|ipslim5\w*|ip5[a-z0-9]*|slim\s*5)\b", re.IGNORECASE)
+# Solo "Slim 5" esplicito (IdeaPad Slim 5, IP Slim 5, IPSLIM5, Slim 5i/5x): la vecchia "ip5..." senza \b
+# faceva entrare nel Target anche l'IdeaPad 5i 2-in-1 (sigla "IP5I").
+RE_LENOVO_SLIM5 = re.compile(r"\b(?:(?:ideapad|ip)\s*)?slim\s*5[ix]?\b", re.IGNORECASE)
 RE_LENOVO_GAMING = re.compile(r"\b(?:loq|loqess\w*|legion)\b", re.IGNORECASE)
 
 # HP OmniBook 5 / 7 / X (esclude OmniBook 3)
 RE_HP_OMNIBOOK_57X = re.compile(r"\bomni\s*book\s*(5|7|x)\b|\bomnib\s*(5|7|x)\b", re.IGNORECASE)
-RE_HP_OMNIBOOK_CAT = re.compile(r"\bomni\s*book\s*(5|7|x)\b|\bomnib\s*(5|7|x)\b", re.IGNORECASE)
 
 # CPU & GPU
 RE_AMD_CPU = re.compile(r"\b(?:amd|ryzen|ryz\d*|ry\d)\b", re.IGNORECASE)
 RE_INTEL_SERIES3_CODE = re.compile(r"\b(?:core(?:\s+ultra)?|ultra|ci?|u)\s*[3579]\s*-?\s*3\d{2}[a-z0-9]*\b", re.IGNORECASE)
 RE_INTEL_SERIES3_TEXT = re.compile(r"\b(?:serie\s*3|series\s*3|3[aª]\s*serie)\b", re.IGNORECASE)
 RE_GPU_DEDICATED = re.compile(
-    r"\b(RTX\s*\d{4}(?:\s*Ti)?|GTX\s*\d{4}(?:\s*Ti)?|RX\s*\d{4}[A-Z]*|ARC\s*A\d{3}M?)\b",
+    r"\b(RTX\s*\d{4}(?:\s*(?:Ti|SUPER))*|GTX\s*\d{4}(?:\s*Ti)?|RX\s*\d{4}(?:\s*(?:XTX|XT|GRE|S|M))?|ARC\s*[AB]\d{3}M?)(?![A-Z0-9])",
     re.IGNORECASE,
 )
 
-# Pollici esatti (es. 13.3, 14, 15.3, 15.6, 16, 17, 17.3)
-RE_SCREEN_EXACT = re.compile(
-    r"(?:SH\s+|\b)(10[,.]1|11(?:[,.]1)?|12[,.]1|12[,.]7|13[,.][346]|14(?:[,.][015])?|15[,.][36]|15|16(?:[,.]1)?|17[,.]3|17|23[,.]8|24|27)(?:\s*(?:P|\"|''|POLLICI))?(?=\s|$)",
+# Monitor: parole chiave esplicite + sigle monitor Lenovo tipo "L24-4C", "L27i-40", "G27-30"
+RE_MONITOR = re.compile(r"\b(?:monwled|monitor|mon\s?led)\b", re.IGNORECASE)
+RE_LENOVO_MONITOR_CODE = re.compile(r"\b[lgqtd]\d{2}[a-z]?-\d{1,2}[a-z]?\b", re.IGNORECASE)
+
+# Pollici ammessi (portatili, tablet, AIO)
+SCREEN_SIZES = (
+    r"10[,.][19]|11(?:[,.][15])?|12[,.][147]|13(?:[,.][346])?|14(?:[,.][05])?|15(?:[,.][36])?"
+    r"|16(?:[,.]1)?|17(?:[,.]3)?|18|23[,.]8|24|27"
+)
+# 1) esplicito: 15,6" / 15.6'' / 14 pollici / 11 in / sigle tablet MW "10,1P", "13P"
+RE_SCREEN_EXPLICIT = re.compile(rf"\b({SCREEN_SIZES})\s*(?:\"|''|pollici\b|inch(?:es)?\b|in\b|P\b)", re.IGNORECASE)
+# 2) marcatore MW "SH <pollici>"
+RE_SCREEN_SH = re.compile(rf"\bSH\s+({SCREEN_SIZES})(?![\d,.])", re.IGNORECASE)
+# 3) misura nel nome commerciale ("Katana 15 HX", "Vivobook 16", HP "14-kh0003"), mai "16 GB"
+RE_SCREEN_MODEL_NAME = re.compile(r"(?<![\w.,-])(1[0-8])(?=\s|$|-[a-z])(?!\s*(?:GB|TB)\b)", re.IGNORECASE)
+# Coppia RAM/STORAGE tipica delle sigle MW: quei segmenti non sono nomi commerciali
+RE_MEMORY_PAIR = re.compile(r"\b(?:4|6|8|12|16|24|32|64)\s*[+ ]\s*(?:64|128|256|512|1024|1|2)(?![0-9])")
+# 4) numero finale di una sigla MW ("... RTX3050-6 15"), cercato sul singolo segmento del titolo
+RE_SCREEN_TRAILING = re.compile(rf"(?:^|\s)({SCREEN_SIZES})\s*$", re.IGNORECASE)
+# 5) AIO: pollici subito dopo la coppia RAM/STORAGE ("... 16 512 27 RYZ5-...")
+RE_SCREEN_AFTER_MEMORY = re.compile(
+    r"\b(?:4|8|12|16|24|32|64)\s+(?:128|256|512|1024|1|2)\s+(2[2-7](?:[,.]\d)?)(?![\d,.])", re.IGNORECASE
+)
+# 6) solo misure con decimali, mai seguite da GB/TB (un "16" nudo è quasi sempre la RAM)
+RE_SCREEN_DECIMAL = re.compile(
+    r"\b(10[,.][19]|11[,.][15]|12[,.][147]|13[,.][346]|14[,.][05]|15[,.][36]|16[,.]1|17[,.]3|23[,.]8)(?!\s*(?:GB|TB)\b)(?![\d])",
     re.IGNORECASE,
 )
 
@@ -90,6 +114,9 @@ def parse_price(raw: Any) -> float | None:
         text = text.replace(".", "").replace(",", ".")
     elif "," in text:
         text = text.replace(",", ".")
+    elif re.fullmatch(r"\d{1,3}(?:\.\d{3})+", text):
+        # "1.299" nei CSV italiani è 1299 €, non 1,30 €
+        text = text.replace(".", "")
     try:
         val = round(float(text), 2)
         return val if val >= 0 else None
@@ -126,7 +153,8 @@ def _parse_lenovo_memory(full_text: str) -> tuple[str, str]:
     """Parser Lenovo originale."""
     ram = ""
     ssd = ""
-    combo = re.search(r"\b(4|8|12|16|24|32|64)\s*\+\s*(64|128|256|512|1024|1TB|2TB)\b", full_text, re.IGNORECASE)
+    # (?![0-9]) invece di \b: nelle sigle tablet lo storage è attaccato al resto ("8+256WF")
+    combo = re.search(r"\b(4|6|8|12|16|24|32|64)\s*\+\s*(64|128|256|512|1024|1TB|2TB)(?![0-9])", full_text, re.IGNORECASE)
     if combo:
         ram = f"{combo.group(1)} GB"
         s_val = combo.group(2).upper()
@@ -185,10 +213,16 @@ def _parse_mw_sigla_memory(brand: str, sigla: str, full_text: str) -> tuple[str,
     return ram, ssd
 
 
+def _full_text(titolo: str, specs: dict[str, str]) -> str:
+    return f"{titolo} {specs.get('Modello', '')} {' '.join(specs.values())}".strip()
+
+
 def get_hp_omnibook_bucket(titolo: str, specs: dict[str, str]) -> str:
-    """Restituisce 'OmniBook 5', 'OmniBook 7', 'OmniBook X' oppure 'Altri HP'."""
-    full_text = f"{titolo} {specs.get('Modello', '')} {specs.get('Sigla completa', '')}"
-    m = RE_HP_OMNIBOOK_CAT.search(full_text)
+    """Restituisce 'OmniBook 5', 'OmniBook 7', 'OmniBook X' oppure 'Altri HP'.
+
+    Usa lo stesso testo e la stessa regex del Target HP, così bucket del report e Target coincidono.
+    """
+    m = RE_HP_OMNIBOOK_57X.search(_full_text(titolo, specs))
     if not m:
         return "Altri HP"
     tier = (m.group(1) or m.group(2) or "").upper()
@@ -197,14 +231,43 @@ def get_hp_omnibook_bucket(titolo: str, specs: dict[str, str]) -> str:
     return "Altri HP"
 
 
+def _title_segments(titolo: str, specs: dict[str, str]) -> list[str]:
+    """Segmenti del titolo e sigle su cui ha senso cercare il numero finale dei pollici."""
+    segments = re.split(r"\s+—\s+|[()]", titolo or "")
+    segments += [specs.get("Sigla completa", ""), specs.get("Modello", "")]
+    return [seg.strip() for seg in segments if seg and seg.strip()]
+
+
+def extract_screen(titolo: str, specs: dict[str, str], full_text: str) -> str:
+    for regex in (RE_SCREEN_EXPLICIT, RE_SCREEN_SH):
+        m = regex.search(full_text)
+        if m:
+            return m.group(1).replace(",", ".") + '"'
+    for segment in _title_segments(titolo, specs):
+        if segment == specs.get("Sigla completa") or RE_MEMORY_PAIR.search(segment):
+            continue
+        m = RE_SCREEN_MODEL_NAME.search(segment)
+        if m:
+            return m.group(1) + '"'
+    for segment in _title_segments(titolo, specs):
+        m = RE_SCREEN_TRAILING.search(segment)
+        if m:
+            return m.group(1).replace(",", ".") + '"'
+    for regex in (RE_SCREEN_AFTER_MEMORY, RE_SCREEN_DECIMAL):
+        m = regex.search(full_text)
+        if m:
+            return m.group(1).replace(",", ".") + '"'
+    return ""
+
+
 def extract_metadata(titolo: str, specs: dict[str, str], codice_mw: str | None, ean: str | None) -> dict[str, Any]:
     brand = detect_canonical_brand(titolo, specs)
     sigla = specs.get("Sigla completa", "")
-    full_text = f"{titolo} {specs.get('Modello', '')} {' '.join(specs.values())}".strip()
+    full_text = _full_text(titolo, specs)
     low = full_text.lower()
 
     is_tablet = bool(re.search(r"\b(?:tab|ideatab|ipad|galaxy\s*tab|matepad)\b", full_text, re.IGNORECASE))
-    is_monitor = bool(re.search(r"\b(?:monwled|monitor|l24-4c)\b", full_text, re.IGNORECASE))
+    is_monitor = bool(RE_MONITOR.search(full_text)) or (brand == "LENOVO" and bool(RE_LENOVO_MONITOR_CODE.search(full_text)))
     categoria = "Monitor" if is_monitor else ("Tablet" if is_tablet else "Computer")
 
     # CPU brand
@@ -224,29 +287,8 @@ def extract_metadata(titolo: str, specs: dict[str, str], codice_mw: str | None, 
         else ""
     )
 
-    # Display pollici esatti (es. 15.3", 15.6", 14", 16")
-    screen = ""
-    # Priorità a diciture esplicite tipo 15.6" o 15.3 pollici nel titolo/modello
-    explicit_scr = re.search(
-        r"\b(10[,.]1|11(?:[,.]1)?|12[,.]1|12[,.]7|13[,.][346]|14(?:[,.][015])?|15[,.][36]|16(?:[,.]1)?|17[,.]3)\s*(?:\"|''|pollici|in\b)",
-        full_text,
-        re.IGNORECASE,
-    )
-    if explicit_scr:
-        screen = explicit_scr.group(1).replace(",", ".") + '"'
-    else:
-        # Cerca marker sigla MW 'SH <pollici>' oppure numero pollici finale
-        sh_match = re.search(
-            r"\bSH\s+(10[,.]1|11(?:[,.]1)?|12[,.]1|12[,.]7|13[,.][346]|14(?:[,.][015])?|15[,.][36]|15|16(?:[,.]1)?|17[,.]3|17)\b",
-            full_text,
-            re.IGNORECASE,
-        )
-        if sh_match:
-            screen = sh_match.group(1).replace(",", ".") + '"'
-        else:
-            scr_match = RE_SCREEN_EXACT.search(full_text)
-            if scr_match:
-                screen = scr_match.group(1).replace(",", ".") + '"'
+    # Display: esplicito > SH > numero finale sigla > AIO dopo RAM/SSD > misure decimali
+    screen = extract_screen(titolo, specs, full_text)
 
     # RAM e Storage per marchio
     if brand == "LENOVO":
@@ -270,7 +312,8 @@ def extract_metadata(titolo: str, specs: dict[str, str], codice_mw: str | None, 
                 targets.append("lenovo")
 
     # Target HP: SOLO OmniBook 5, 7 oppure X (esclude OmniBook 3)
-    if brand == "HP" and RE_HP_OMNIBOOK_57X.search(full_text):
+    hp_bucket = get_hp_omnibook_bucket(titolo, specs) if brand == "HP" else ""
+    if brand == "HP" and hp_bucket != "Altri HP":
         targets.append("hp")
 
     # Target Intel 3ª serie
@@ -290,7 +333,7 @@ def extract_metadata(titolo: str, specs: dict[str, str], codice_mw: str | None, 
         "ram": ram,
         "ssd": ssd,
         "targets": targets,
-        "hp_bucket": get_hp_omnibook_bucket(titolo, specs) if brand == "HP" else "",
+        "hp_bucket": hp_bucket,
     }
 
 

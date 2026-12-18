@@ -468,5 +468,96 @@ class TestSalesReportAndUndo(unittest.TestCase):
         self.assertEqual((pb["tavolo"], pb["esposto"]), (None, 1))
 
 
+class TestCatalogEdgeCases(unittest.TestCase):
+    def meta(self, titolo, specs=None, pim="999999", ean=None):
+        return extract_metadata(titolo, specs or {}, pim, ean)
+
+    def test_ram_16gb_is_not_a_16_inch_screen(self):
+        loq = self.meta("LENOVO — LOQ 83S000HNIX — LEN LOQ RYZ5 16 512 RYZ5-150 RTX3050-6 15", {"Marchio": "LENOVO"})
+        self.assertEqual((loq["ram"], loq["screen"]), ("16 GB", '15"'))
+        victus = self.meta("HP — Victus Gaming 15-fa2002nlx — HP 15-FA2002 I5 16 512 I5-13450HX RTX3050-6 15", {"Marchio": "HP"})
+        self.assertEqual((victus["ram"], victus["screen"]), ("16 GB", '15"'))
+        self.assertEqual(self.meta("Notebook 16 GB RAM 512 GB SSD")["screen"], "")
+        tower = self.meta("LOQ Tower (LEN LOQ TOW I5 16 1+512 I5-14400F RTX5060-8)", {"Marchio": "LENOVO"})
+        self.assertEqual((tower["ram"], tower["screen"]), ("16 GB", ""))
+        aio_no_size = self.meta("IdeaCentre AIO (LEN ICAIO U5 16 512 U5-226V SH)", {"Marchio": "LENOVO"})
+        self.assertEqual(aio_no_size["screen"], "")
+
+    def test_screen_sources(self):
+        self.assertEqual(self.meta("IdeaCentre AIO 27ARR9 (LEN ARR9 RYZ5 16 512 27 RYZ5-7535HS SH)", {"Marchio": "LENOVO"})["screen"], '27"')
+        self.assertEqual(self.meta("ASUS — Vivobook 16 M1605 — ASUS M1605 RYZ5 16 512 RYZ5-150 SH 16", {"Marchio": "ASUS"})["screen"], '16"')
+        self.assertEqual(self.meta("Idea Tab Pro Gen 2 WiFi (LEN IDEATAB PRO 8+256WF 13P 3,5K GREY)", {"Marchio": "LENOVO"})["screen"], '13"')
+        self.assertEqual(self.meta("Tab TB311FU WiFi (LEN TAB 4+128 WF 10,1P FHD GREY)", {"Marchio": "LENOVO"})["screen"], '10.1"')
+        self.assertEqual(self.meta('ACER — Aspire 15,6" — ACER A15 I5 8 512', {"Marchio": "ACER"})["screen"], '15.6"')
+        katana = self.meta(
+            "MSI — Katana 15 HX B14WFK-036IT — MSI HX B14WFK I7 16 1 I7-14650HX RTX 5060 16",
+            {"Marchio": "MSI", "Modello": "Katana 15 HX B14WFK-036IT", "Sigla completa": "MSI HX B14WFK I7 16 1 I7-14650HX RTX 5060 16"},
+        )
+        self.assertEqual((katana["screen"], katana["ram"], katana["gpu_dedicata"]), ('15"', "16 GB", "RTX 5060"))
+        self.assertEqual(self.meta("HP — OMNIBOOK 7 NGAI 14-KH0003NLX — HP 14-KH0003 RYZ7 32 1", {"Marchio": "HP"})["screen"], '14"')
+        # i valori delle specifiche (es. "B.O.": "14") non vengono letti come pollici finali
+        self.assertEqual(self.meta("Lenovo IdeaPad Slim 3i", {"Marchio": "LENOVO", "B.O.": "14"})["screen"], "")
+
+    def test_tablet_memory_attached_and_6gb(self):
+        plus = self.meta("Idea Tab Plus WiFi (LEN IDEATAB PLUS 8+256WF 12,1P 2,5K GREY)", {"Marchio": "LENOVO"})
+        self.assertEqual((plus["ram"], plus["ssd"], plus["screen"]), ("8 GB", "256 GB", '12.1"'))
+        six = self.meta("Idea Tab WiFi (LEN IDEATAB 6+128 WF 11P 2,5K GREY)", {"Marchio": "LENOVO"})
+        self.assertEqual((six["ram"], six["ssd"]), ("6 GB", "128 GB"))
+
+    def test_lenovo_slim5_target_is_strict(self):
+        ip5i = self.meta("LENOVO — IdeaPad 5i 2-in-1 — LEN IP5I I5 8 512 I5-13420H SH 14", {"Marchio": "LENOVO"})
+        self.assertEqual(ip5i["targets"], [])
+        for title in ("LENOVO — IdeaPad Slim 5 — LEN U5 16 512", "LENOVO — IdeaPad Slim 5i 14", "LEN IPSLIM5 R7 16 1"):
+            with self.subTest(title=title):
+                self.assertIn("lenovo", self.meta(title, {"Marchio": "LENOVO"})["targets"])
+        self.assertEqual(self.meta("Lenovo IdeaPad Slim 3i", {"Marchio": "LENOVO"})["targets"], [])
+
+    def test_hp_bucket_matches_target(self):
+        cases = {
+            "HP — OmniBook 3 16-by0008nlx — HP OMNIB3 RYZ7 8 512 RYZ7-160 SH 16": ("Altri HP", []),
+            "HP — OmniBook 5 Flip 14": ("OmniBook 5", ["hp"]),
+            "HP — OmniBook X Flip 14": ("OmniBook X", ["hp"]),
+            "HP — OMNIB7 U7 32 1": ("OmniBook 7", ["hp"]),
+        }
+        for title, (bucket, targets) in cases.items():
+            with self.subTest(title=title):
+                m = self.meta(title, {"Marchio": "HP"})
+                self.assertEqual(m["hp_bucket"], bucket)
+                self.assertEqual(m["targets"], targets)
+        # Modello presente solo nelle specifiche: prima bucket del report e Target potevano divergere
+        m = self.meta("HP 16-AF1009", {"Marchio": "HP", "Sigla completa": "HP 16-AF1009", "Processore": "OmniBook 5"})
+        self.assertEqual((m["hp_bucket"], m["targets"]), ("OmniBook 5", ["hp"]))
+
+    def test_gpu_variants(self):
+        cases = {
+            "ASUS TUF RYZ7 16 1 RTX5060-8 16": "RTX 5060",
+            "MSI Katana RTX 4070 SUPER": "RTX 4070 SUPER",
+            "MSI Vector RTX4080TI": "RTX 4080TI",
+            "ASUS TUF A16 RX 7600S": "RX 7600S",
+            "PC Gaming RX 7600 XT": "RX 7600 XT",
+            "PC Intel ARC B580": "ARC B580",
+        }
+        for title, expected in cases.items():
+            with self.subTest(title=title):
+                self.assertEqual(self.meta(title)["gpu_dedicata"], expected)
+        for title in ("Lenovo Yoga U7-258V Arc 140V", "Ryzen AI Radeon 880M", "ASUS RX-78 promo"):
+            with self.subTest(title=title):
+                self.assertEqual(self.meta(title)["gpu_dedicata"], "")
+
+    def test_monitor_detection(self):
+        self.assertEqual(self.meta("LENOVO — L24-4C Monitor 23,8", {"Marchio": "LENOVO"})["categoria"], "Monitor")
+        self.assertEqual(self.meta("LENOVO — L27i-40", {"Marchio": "LENOVO"})["categoria"], "Monitor")
+        self.assertEqual(self.meta("HP — 14-KH0003 RYZ7 32 1", {"Marchio": "HP"})["categoria"], "Computer")
+        self.assertEqual(self.meta("SAMSUNG MONWLED 27 FHD")["categoria"], "Monitor")
+
+    def test_parse_price_formats(self):
+        from services.catalog import parse_price
+        cases = {"1.299": 1299.0, "1.299,00": 1299.0, "699,00": 699.0, "699.00": 699.0, "12.5": 12.5,
+                 "€ 1.049": 1049.0, "N/A": None, "": None, "-5": None, "2.499.000": 2499000.0}
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(parse_price(raw), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
