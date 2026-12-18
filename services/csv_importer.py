@@ -18,6 +18,10 @@ SPEC_COLS = (
 TRUE_VALUES = ("SI", "SÌ", "1", "TRUE", "YES")
 
 
+class RowConflict(Exception):
+    """Riga CSV incoerente con i dati esistenti: viene scartata e riportata all'utente."""
+
+
 @dataclass(frozen=True)
 class ImportSummary:
     inseriti: int = 0
@@ -77,9 +81,13 @@ def _import_row(conn: sqlite3.Connection, row: dict) -> str:
         ).fetchone()
     if not existing and ean:
         existing = conn.execute(
-            "SELECT id, specifiche, esposto, giacenza, giacenza_base FROM prodotti WHERE ean = ?",
+            "SELECT id, specifiche, esposto, giacenza, giacenza_base, codice_mw FROM prodotti WHERE ean = ?",
             (ean,),
         ).fetchone()
+        if existing and codice_mw and existing["codice_mw"] and existing["codice_mw"] != codice_mw:
+            # Stesso EAN ma PIM diverso: prima il PIM del prodotto esistente veniva sostituito
+            # in silenzio. Probabile errore nel file (o EAN riassegnato): meglio fermarsi e dirlo.
+            raise RowConflict(f"EAN già associato al PIM {existing['codice_mw']}, nel file c'è {codice_mw}")
 
     if not existing:
         conn.execute(
@@ -159,11 +167,12 @@ def import_inventory_csv(raw_bytes: bytes) -> ImportSummary:
                 conn.execute("SAVEPOINT csv_row")
                 try:
                     outcome = _import_row(conn, row)
-                except sqlite3.IntegrityError as exc:
+                except (sqlite3.IntegrityError, RowConflict) as exc:
                     conn.execute("ROLLBACK TO csv_row")
                     conn.execute("RELEASE csv_row")
                     titolo = _cell(row, "Modello", "Sigla completa", "Descrizione", "Codice PIM", "PIM") or "?"
-                    errori.append(f"Riga {reader.line_num} ({titolo[:40]}): {_describe_integrity_error(exc)}")
+                    motivo = str(exc) if isinstance(exc, RowConflict) else _describe_integrity_error(exc)
+                    errori.append(f"Riga {reader.line_num} ({titolo[:40]}): {motivo}")
                     continue
                 conn.execute("RELEASE csv_row")
                 counts[outcome] += 1

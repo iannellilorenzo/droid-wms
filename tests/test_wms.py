@@ -701,6 +701,22 @@ class TestCsvImport(unittest.TestCase):
         self.assertEqual(rows["400012"][1], "Esistente B")  # riga scartata: B non è stato toccato
         self.assertEqual(rows["400013"][4], 1099.0)
 
+    def test_same_ean_different_pim_is_reported_not_overwritten(self):
+        self.repo.create(codice_mw="400040", ean="0821844656341", titolo="Originale", prezzo=500.0, giacenza=1)
+        self.repo.create(codice_mw="400041", ean="0198155121869", titolo="Senza PIM", prezzo=500.0, giacenza=1)
+        with raw_conn(self.test_db.db_path) as conn:
+            conn.execute("UPDATE prodotti SET codice_mw = NULL WHERE codice_mw = '400041'")
+        text = self.HEADER
+        text += "400049;0821844656341;HP;OmniBook 5;HP OMNIB5;2;700;\n"   # EAN di 400040 con altro PIM
+        text += "400042;0198155121869;HP;OmniBook 7;HP OMNIB7;3;900;\n"   # EAN di un prodotto senza PIM: lo completa
+        summary = import_inventory_csv(text.encode("utf-8"))
+        self.assertEqual((summary.aggiornati, summary.errori), (1, 1))
+        self.assertIn("EAN già associato al PIM 400040", summary.dettagli_errori[0])
+        rows = {r[0]: r for r in self._rows()}
+        self.assertEqual(rows["400040"][1], "Originale")
+        self.assertNotIn("400049", rows)
+        self.assertEqual(rows["400042"][2], 3)
+
     def test_update_keeps_today_delta(self):
         pid = int(self.repo.create(codice_mw="400020", ean=None, titolo="PC", prezzo=500.0, giacenza=5)["id"])
         self.repo.adjust_quantity(pid, -2)  # oggi: giacenza 3, base 5, delta -2
