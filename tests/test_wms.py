@@ -441,6 +441,17 @@ class TestAppSecurity(unittest.TestCase):
         self.assertEqual(resp.status_code, 500)
         self.assertNotIn("segreto", resp.body.decode())
 
+    def test_price_input_rejects_garbage_instead_of_clearing(self):
+        import app as app_module
+
+        for raw, expected in ((None, None), ("", None), ("n/a", None), ("699,00", 699.0), ("1.299", 1299.0), ("€ 50", 50.0), (0, 0.0)):
+            with self.subTest(raw=raw):
+                self.assertEqual(app_module._price_input(raw), expected)
+        for bad in ("abc", "12x", "-5", "nan", "inf"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(DomainError):
+                    app_module._price_input(bad)
+
     def test_optional_int_validation(self):
         import app as app_module
 

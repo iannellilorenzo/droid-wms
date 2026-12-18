@@ -93,6 +93,18 @@ LOGIN_ERRORS = {
 MAX_QTY_DELTA = 999
 
 
+def _price_input(raw: Any) -> float | None:
+    """Prezzo digitato a mano: vuoto o N/A lo toglie, un testo illeggibile è un errore.
+
+    Prima "abc" diventava N/A in silenzio, cancellando il prezzo esistente.
+    """
+    price = parse_price(raw)
+    text = str(raw if raw is not None else "").strip().upper()
+    if price == float("inf") or (price is None and text not in ("", "N/A", "NA", "-")):
+        raise DomainError("Prezzo non valido: scrivilo come 699,00", 400)
+    return price
+
+
 def _optional_int(raw: Any, field: str) -> int | None:
     """Intero opzionale da JSON: None/""/0 => None, altrimenti int valido o DomainError 400."""
     if raw in (None, "", 0, "0"):
@@ -224,7 +236,7 @@ async def api_create_product(request: Request) -> JSONResponse:
     if raw_ean and not ean:
         raise DomainError("EAN non valido (verifica 12/13 cifre e cifra di controllo)", 400)
 
-    prezzo = parse_price(data.get("prezzo"))
+    prezzo = _price_input(data.get("prezzo"))
     note = str(data.get("note") or "")
     try:
         giacenza = max(0, int(data.get("giacenza") or 0))
@@ -299,7 +311,7 @@ async def api_update_esposto(request: Request) -> JSONResponse:
 async def api_update_price(request: Request) -> JSONResponse:
     pid = int(request.path_params["pid"])
     data = await _read_json(request)
-    prezzo = parse_price(data.get("prezzo"))
+    prezzo = _price_input(data.get("prezzo"))
     row = await asyncio.to_thread(products_repo.set_price, pid, prezzo)
     return JSONResponse(serialize_product(row))
 
