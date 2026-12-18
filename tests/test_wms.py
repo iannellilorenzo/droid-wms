@@ -130,6 +130,18 @@ class TestRepositoryAndReports(unittest.TestCase):
         omni5_sec = next(s for s in reports["hp"]["sections"] if s["categoria"] == "OmniBook 5")
         self.assertEqual(len(omni5_sec["items"]), 2)
         self.assertEqual(omni5_sec["media_prezzo"], 800.0)
+        # Ponderata sulle unità: (700*3 + 900*1) / 4 = 750.0
+        self.assertEqual(omni5_sec["media_ponderata"], 750.0)
+        self.assertEqual(omni5_sec["prezzi_mancanti"], 0)
+        self.assertIn("Media prezzo OmniBook 5: € 800,00 (per pezzo venduto: € 750,00)", reports["hp"]["text"])
+
+    def test_hp_average_skips_missing_prices_and_says_so(self):
+        p1 = self.repo.create(codice_mw="589791", ean=None, titolo="HP — OmniBook 7 Aero 13", prezzo=1000.0, giacenza=3)
+        p2 = self.repo.create(codice_mw="589792", ean=None, titolo="HP — OmniBook 7 Flip 14", prezzo=None, giacenza=3)
+        self.repo.adjust_quantity(int(p1["id"]), -1)
+        self.repo.adjust_quantity(int(p2["id"]), -2)
+        sec = next(s for s in build_daily_reports(self.repo.get_today_sales_rows())["hp"]["sections"] if s["categoria"] == "OmniBook 7")
+        self.assertEqual((sec["media_prezzo"], sec["media_ponderata"], sec["prezzi_mancanti"]), (1000.0, 1000.0, 1))
 
 
 class TestBackups(unittest.TestCase):

@@ -893,7 +893,13 @@ function renderActiveReportTab() {
     const rows = sec.items.length
       ? sec.items.map((it) => `<div class="report-row"><div><strong>${escapeHtml(it.modello)}</strong></div><div class="text-sm">${escapeHtml(it.prezzo_fmt)} • <strong>x${it.quantita}</strong></div></div>`).join('')
       : '<div class="text-muted text-sm">Nessun modello venduto</div>';
-    return `<div class="report-group"><div class="report-group__head"><span>${escapeHtml(sec.categoria)}</span><span>${sec.items.length} modelli</span></div>${rows}<div class="report-avg"><span>Media prezzo ${escapeHtml(sec.categoria)}</span><span>${escapeHtml(sec.media_prezzo_fmt)}</span></div></div>`;
+    const weighted = sec.media_ponderata !== null && sec.media_ponderata !== sec.media_prezzo
+      ? `<div class="report-avg"><span>Per pezzo venduto (ponderata)</span><span>${escapeHtml(sec.media_ponderata_fmt)}</span></div>`
+      : '';
+    const missing = sec.prezzi_mancanti
+      ? `<div class="text-muted text-sm">${sec.prezzi_mancanti} modelli senza prezzo esclusi dalla media</div>`
+      : '';
+    return `<div class="report-group"><div class="report-group__head"><span>${escapeHtml(sec.categoria)}</span><span>${sec.items.length} modelli</span></div>${rows}<div class="report-avg"><span>Media prezzo ${escapeHtml(sec.categoria)}</span><span>${escapeHtml(sec.media_prezzo_fmt)}</span></div>${weighted}${missing}</div>`;
   }).join('');
   el.reportContent.innerHTML = `${metaHtml}${sectionsHtml}<button type="button" id="copyReportTextBtn" class="btn btn--full">📋 Copia report HP</button>`;
 }

@@ -96,10 +96,19 @@ def build_daily_reports(sales_rows: list[dict[str, Any]], previous_days_movement
     hp_lines = ["REPORT VENDUTO HP", header, "-" * 34]
     for section_name in ("OmniBook 5", "OmniBook 7", "OmniBook X", "Altri HP"):
         sec_items = hp_buckets[section_name]
-        priced = [it["prezzo"] for it in sec_items if it["prezzo"] is not None]
-        # Media semplice dei prezzi sui modelli venduti: somma prezzi / numero modelli
-        avg_price = round(sum(priced) / len(priced), 2) if priced else None
+        priced_items = [it for it in sec_items if it["prezzo"] is not None]
+        missing_price = len(sec_items) - len(priced_items)
+        # Media semplice: un voto per modello venduto (somma prezzi / numero modelli)
+        avg_price = (
+            round(sum(it["prezzo"] for it in priced_items) / len(priced_items), 2) if priced_items else None
+        )
+        # Media ponderata sulle unità: sum(P_i * Q_i) / sum(Q_i), il prezzo medio per pezzo venduto
+        units = sum(it["quantita"] for it in priced_items)
+        weighted_price = (
+            round(sum(it["prezzo"] * it["quantita"] for it in priced_items) / units, 2) if units else None
+        )
         avg_fmt = _fmt_price(avg_price)
+        weighted_fmt = _fmt_price(weighted_price)
 
         hp_sections.append(
             {
@@ -107,6 +116,9 @@ def build_daily_reports(sales_rows: list[dict[str, Any]], previous_days_movement
                 "items": sec_items,
                 "media_prezzo": avg_price,
                 "media_prezzo_fmt": avg_fmt,
+                "media_ponderata": weighted_price,
+                "media_ponderata_fmt": weighted_fmt,
+                "prezzi_mancanti": missing_price,
             }
         )
 
@@ -116,7 +128,12 @@ def build_daily_reports(sales_rows: list[dict[str, Any]], previous_days_movement
         else:
             for it in sec_items:
                 hp_lines.append(f"  • {it['modello']} — {it['prezzo_fmt']} (Q.tà: {it['quantita']})")
-        hp_lines.append(f"  Media prezzo {section_name}: {avg_fmt}")
+        if weighted_price is not None and weighted_price != avg_price:
+            hp_lines.append(f"  Media prezzo {section_name}: {avg_fmt} (per pezzo venduto: {weighted_fmt})")
+        else:
+            hp_lines.append(f"  Media prezzo {section_name}: {avg_fmt}")
+        if missing_price:
+            hp_lines.append(f"  ({missing_price} modelli senza prezzo esclusi dalla media)")
 
     return {
         "meta": {
