@@ -1,11 +1,11 @@
 // Lista prodotti: rendering delle card, patch mirate, azioni ottimistiche, caricamento.
-import { apiRequest } from './api.js?v=6.2.0';
-import { openPriceDialog } from './dialogs.js?v=6.2.0';
-import { openEanModal } from './ean.js?v=6.2.0';
-import { getFilteredProducts, populateDynamicFilters, productMatches, updateFilterBadge, updateStatsSummary } from './filters.js?v=6.2.0';
-import { openLocationModal, renderStoreMap } from './map.js?v=6.2.0';
-import { DEFAULT_TAVOLI, TARGET_LABELS, el, state } from './state.js?v=6.2.0';
-import { copyText, escapeHtml, formatLocationShort, formatPrice, indexProduct, openDialog, showToast } from './ui.js?v=6.2.0';
+import { apiRequest } from './api.js?v=6.3.0';
+import { openPriceDialog } from './dialogs.js?v=6.3.0';
+import { openEanModal } from './ean.js?v=6.3.0';
+import { clearFilters, getFilteredProducts, hasActiveFilters, populateDynamicFilters, productMatches, updateFilterBadge, updateStatsSummary } from './filters.js?v=6.3.0';
+import { openLocationModal, renderStoreMap } from './map.js?v=6.3.0';
+import { DEFAULT_TAVOLI, TARGET_LABELS, el, state } from './state.js?v=6.3.0';
+import { copyText, escapeHtml, formatLocationShort, formatPrice, indexProduct, openDialog, showToast } from './ui.js?v=6.3.0';
 
 export function renderCardHtml(p) {
   const expanded = state.expandedIds.has(p.id);
@@ -18,6 +18,7 @@ export function renderCardHtml(p) {
     : `<button type="button" class="badge badge--ean-add" data-action="scan-ean">📷 +EAN</button>`;
   const hwChips = [p.meta.screen, p.meta.ram, p.meta.ssd].filter(Boolean).map((c) => `<span class="badge">${escapeHtml(c)}</span>`).join('');
   const noteBanner = p.note ? `<div class="card__note-banner" data-action="edit-note"><span>📝 ${escapeHtml(p.note)}</span><span>Modifica</span></div>` : '';
+  const noteChip = p.note ? '' : '<button type="button" class="badge badge--interactive" data-action="edit-note">📝 +Nota</button>';
   const deltaHtml = p.delta_oggi !== 0 ? `<span class="delta-pill ${p.delta_oggi > 0 ? 'delta-pill--pos' : 'delta-pill--neg'}">${p.delta_oggi > 0 ? '+' : ''}${p.delta_oggi}</span>` : '';
   const hasLoc = Boolean(p.tavolo && p.lato && p.posizione);
 
@@ -40,7 +41,7 @@ export function renderCardHtml(p) {
         <h2 class="card__title">${escapeHtml(p.titolo)}</h2>
         <button type="button" class="card__price ${p.prezzo === null ? 'card__price--na' : ''}" data-action="edit-price">${formatPrice(p.prezzo)}</button>
       </div>
-      <div class="badge-row">${pimBadge}${eanBadge}${gpuBadge}${targetBadges}${hwChips}</div>
+      <div class="badge-row">${pimBadge}${eanBadge}${gpuBadge}${targetBadges}${hwChips}${noteChip}</div>
       ${noteBanner}
       <div class="mb-8">
         <button type="button" class="where-btn btn--full ${hasLoc ? 'where-btn--assigned' : ''}" data-action="where">
@@ -51,14 +52,13 @@ export function renderCardHtml(p) {
       <div class="card__footer">
         <div class="row">
           <button type="button" class="esposto-pill ${p.esposto ? 'esposto-pill--active' : ''}" data-action="toggle-esposto">${p.esposto ? 'ESPOSTO: SÌ' : 'ESPOSTO: NO'}</button>
-          <button type="button" class="btn btn--secondary btn--icon" data-action="edit-note" title="Note">📝</button>
-          <button type="button" class="btn btn--secondary btn--icon" data-action="toggle-specs" title="Dettagli">${expanded ? '▲' : '▼'}</button>
+          <button type="button" class="btn btn--secondary btn--icon" data-action="toggle-specs" title="Dettagli" aria-label="Dettagli" aria-expanded="${expanded}">${expanded ? '▲' : '▼'}</button>
         </div>
         <div class="stepper">
           ${deltaHtml}
-          <button type="button" class="stepper__btn" data-action="dec">−</button>
+          <button type="button" class="stepper__btn" data-action="dec" aria-label="Giacenza meno uno" ${p.giacenza <= 0 ? 'disabled' : ''}>−</button>
           <span class="stepper__val">${p.giacenza}</span>
-          <button type="button" class="stepper__btn" data-action="inc">+</button>
+          <button type="button" class="stepper__btn" data-action="inc" aria-label="Giacenza più uno">+</button>
         </div>
       </div>
       ${specsDrawer}
@@ -80,10 +80,42 @@ export function renderList() {
   el.mapView.classList.add('hidden');
   el.list.classList.remove('hidden');
   if (items.length === 0) {
-    el.list.innerHTML = '<div class="card text-muted text-sm">Nessun prodotto corrisponde ai filtri attivi.</div>';
+    el.list.innerHTML = renderEmptyHtml();
     return;
   }
   el.list.innerHTML = items.map(renderCardHtml).join('');
+}
+
+// Lista vuota: invece di un vicolo cieco, le due cose che servono in quel momento
+function renderEmptyHtml() {
+  const query = state.filters.search.trim();
+  const reset = hasActiveFilters() ? '<button type="button" class="btn btn--secondary" data-empty-action="reset">✕ Azzera filtri</button>' : '';
+  return `
+    <div class="empty">
+      <p class="empty__title">${query ? `Nessun risultato per “${escapeHtml(query)}”` : 'Nessun prodotto da mostrare'}</p>
+      <p class="text-muted text-sm mb-12">Prova ad azzerare i filtri oppure, se il prodotto non esiste ancora, aggiungilo.</p>
+      <div class="empty__actions">${reset}<button type="button" class="btn" data-empty-action="add">+ Nuovo prodotto</button></div>
+    </div>`;
+}
+
+export function setViewMode(mode) {
+  state.viewMode = mode;
+  el.viewListBtn.classList.toggle('view-switch__btn--active', mode === 'list');
+  el.viewMapBtn.classList.toggle('view-switch__btn--active', mode === 'map');
+  renderList();
+}
+
+// Porta alla card di un prodotto, anche se i filtri attivi la nasconderebbero
+export function showProductInList(id) {
+  const product = state.products.find((p) => p.id === id);
+  if (!product) return;
+  if (!productMatches(product)) clearFilters();
+  setViewMode('list');
+  const card = el.list.querySelector(`article.card[data-id="${id}"]`);
+  if (!card) return;
+  card.scrollIntoView({ block: 'center' });
+  card.classList.add('card--flash');
+  card.addEventListener('animationend', () => card.classList.remove('card--flash'), { once: true });
 }
 
 export function patchSingleProduct(updated) {

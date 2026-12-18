@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#09090b">
-  <title>droid-wms v6.2.0</title>
+  <title>droid-wms v6.3.0</title>
   <link rel="manifest" href="/static/manifest.json">
   <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
-  <link rel="stylesheet" href="/static/css/app.css?v=6.2.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=6.3.0">
 </head>
 <body>
   <header class="topbar">
@@ -16,22 +16,24 @@
       <div class="topbar__head">
         <div class="brand">
           <span class="brand__title">droid-wms</span>
-          <span class="brand__ver">v6.2.0</span>
+          <span class="brand__ver">v6.3.0</span>
         </div>
 
         <div class="row">
-          <button type="button" id="filterToggleBtn" class="btn btn--secondary">Filtri</button>
+          <button type="button" id="resetFiltersBtn" class="btn btn--reset hidden" aria-label="Azzera ricerca e filtri">✕ Azzera</button>
+          <button type="button" id="filterToggleBtn" class="btn btn--secondary" aria-expanded="false" aria-controls="filterDrawer">Filtri</button>
           <div class="menu-wrap">
-            <button type="button" id="menuToggleBtn" class="btn btn--secondary btn--icon" aria-label="Menu">⋮</button>
+            <button type="button" id="menuToggleBtn" class="btn btn--secondary btn--icon" aria-label="Menu" aria-expanded="false">⋮</button>
             <div id="menuDropdown" class="dropdown hidden">
-              <button type="button" class="dropdown__item" data-menu="add-product">+ Aggiungi prodotto</button>
-              <button type="button" class="dropdown__item" data-menu="import-csv">Importa / Aggiorna CSV MW</button>
               <button type="button" class="dropdown__item" data-menu="reports">📊 Report giornaliero</button>
-              <button type="button" class="dropdown__item" data-menu="movements">Registro movimenti oggi</button>
-              <button type="button" class="dropdown__item" data-menu="tables">🗺️ Nomi Tavoli (6)</button>
+              <button type="button" class="dropdown__item" data-menu="movements">🕘 Movimenti di oggi</button>
+              <button type="button" class="dropdown__item" data-menu="close-day">✅ Chiudi giornata</button>
+              <hr class="dropdown__sep">
+              <button type="button" class="dropdown__item" data-menu="import-csv">📥 Importa CSV inventario</button>
+              <button type="button" class="dropdown__item" data-menu="backups">💾 Backup database</button>
+              <button type="button" class="dropdown__item" data-menu="tables">🗺️ Nomi dei tavoli</button>
               <button type="button" class="dropdown__item" data-menu="customize">🎨 Personalizza</button>
-              <button type="button" class="dropdown__item" data-menu="backups">Backup database</button>
-              <button type="button" class="dropdown__item" data-menu="close-day">Chiudi giornata ora</button>
+              <hr class="dropdown__sep">
               <button type="button" class="dropdown__item" data-menu="logout">Esci</button>
               <button type="button" class="dropdown__item" data-menu="logout-all">Esci da tutti i dispositivi</button>
             </div>
@@ -39,46 +41,7 @@
         </div>
       </div>
 
-      <div class="mb-8">
-        <input type="search" id="searchInput" class="input" placeholder="Cerca modello, PIM, EAN, CPU, GPU, note... (premi /)">
-      </div>
-
-      <div class="grid-3">
-        <div>
-          <label class="field-label" for="sortSelect">Ordina</label>
-          <select id="sortSelect" class="select">
-            <option value="esposto">Esposti prima</option>
-            <option value="price_asc">Prezzo ↑</option>
-            <option value="price_desc">Prezzo ↓</option>
-            <option value="qty_desc">Giacenza ↓</option>
-            <option value="qty_asc">Giacenza ↑</option>
-            <option value="name_asc">Nome A→Z</option>
-          </select>
-        </div>
-
-        <div>
-          <label class="field-label" for="quickFilter">Stato</label>
-          <select id="quickFilter" class="select">
-            <option value="all">Tutti</option>
-            <option value="esposti">Solo Esposti</option>
-            <option value="non_esposti">Non Esposti</option>
-            <option value="changed">Variazioni (+n/-n)</option>
-            <option value="restock">Riassortire (≤1)</option>
-          </select>
-        </div>
-
-        <div>
-          <label class="field-label" for="fTarget">Target</label>
-          <select id="fTarget" class="select">
-            <option value="">Tutti</option>
-            <option value="all_target">Solo Target</option>
-            <option value="no_target">Non Target</option>
-            <option value="lenovo">Target Lenovo</option>
-            <option value="hp">Target HP (5/7/X)</option>
-            <option value="intel">Target Intel 3ª</option>
-          </select>
-        </div>
-      </div>
+      <input type="search" id="searchInput" class="input" aria-label="Cerca prodotti" enterkeyhint="search" autocomplete="off" placeholder="Cerca modello, PIM, EAN, note…" title="Scorciatoia da tastiera: /">
 
       <section id="filterDrawer" class="filter-drawer hidden">
         <div class="grid-2 mb-8">
@@ -106,7 +69,7 @@
           </div>
           <div>
             <label class="field-label" for="fTable">Tavolo</label>
-            <select id="fTable" class="select"><option value="">Tutti i tavoli</option></select>
+            <select id="fTable" class="select"><option value="">Tutti</option></select>
           </div>
         </div>
         <div class="mb-8">
@@ -116,19 +79,58 @@
           </div>
         </div>
 
-        <button type="button" id="resetFiltersBtn" class="btn btn--secondary btn--full">Azzera filtri</button>
+        <button type="button" id="applyFiltersBtn" class="btn btn--full">Mostra risultati</button>
       </section>
     </div>
   </header>
 
   <main class="container">
-    <div class="stats-bar">
-      <span id="statsText">Caricamento inventario...</span>
-      <div class="view-switch">
-        <button type="button" id="viewListBtn" class="view-switch__btn view-switch__btn--active">📋 Lista</button>
-        <button type="button" id="viewMapBtn" class="view-switch__btn">🗺️ Mappa</button>
+    <div class="grid-3 mb-12">
+      <div>
+        <label class="field-label" for="sortSelect">Ordina</label>
+        <select id="sortSelect" class="select">
+          <option value="esposto">Esposti ↑</option>
+          <option value="price_asc">Prezzo ↑</option>
+          <option value="price_desc">Prezzo ↓</option>
+          <option value="qty_desc">Giacenza ↓</option>
+          <option value="qty_asc">Giacenza ↑</option>
+          <option value="name_asc">Nome A→Z</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="field-label" for="quickFilter">Stato</label>
+        <select id="quickFilter" class="select">
+          <option value="all">Tutti</option>
+          <option value="esposti">Solo Esposti</option>
+          <option value="non_esposti">Non Esposti</option>
+          <option value="changed">Variazioni (+n/-n)</option>
+          <option value="restock">Riassortire (≤1)</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="field-label" for="fTarget">Target</label>
+        <select id="fTarget" class="select">
+          <option value="">Tutti</option>
+          <option value="all_target">Solo Target</option>
+          <option value="no_target">Non Target</option>
+          <option value="lenovo">Target Lenovo</option>
+          <option value="hp">Target HP (5/7/X)</option>
+          <option value="intel">Target Intel 3ª</option>
+        </select>
       </div>
     </div>
+
+    <div class="stats-bar">
+      <div id="statsText" class="stats-bar__text">Caricamento inventario…</div>
+      <div class="view-switch">
+        <button type="button" id="viewListBtn" class="view-switch__btn view-switch__btn--active">Lista</button>
+        <button type="button" id="viewMapBtn" class="view-switch__btn">Mappa</button>
+      </div>
+    </div>
+
+    <div id="activeFilters" class="chip-row hidden" aria-label="Filtri attivi"></div>
 
     <section id="storeMapView" class="store-map-wrap hidden">
       <div class="map-toolbar">
@@ -171,7 +173,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Report giornaliero</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="reportsModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="reportsModal">✕</button>
       </div>
       <div class="tab-bar">
         <button type="button" class="tab-btn tab-btn--active" data-report-tab="lenovo">Lenovo</button>
@@ -187,7 +189,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Personalizza interfaccia</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="customizeModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="customizeModal">✕</button>
       </div>
 
       <div class="mb-12">
@@ -228,7 +230,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Note prodotto</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="editNoteModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="editNoteModal">✕</button>
       </div>
       <p id="noteProductLabel" class="text-muted text-sm mb-8"></p>
       <form id="editNoteForm">
@@ -245,14 +247,14 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Codice a barre EAN</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="eanScanModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="eanScanModal">✕</button>
       </div>
       <p id="eanProductLabel" class="text-muted text-sm mb-8"></p>
 
       <div id="eanCameraBox" class="scanner-viewport hidden">
         <video id="eanVideo" class="scanner-viewport__video" playsinline webkit-playsinline autoplay muted></video>
         <div class="scanner-viewport__reticle"></div>
-        <div class="scanner-viewport__hint">Inquadra il codice a barre del cartellino MW</div>
+        <div class="scanner-viewport__hint">Inquadra il codice a barre del cartellino</div>
       </div>
 
       <p id="eanScanStatus" class="text-amber text-sm mb-8 hidden"></p>
@@ -277,7 +279,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Modifica prezzo</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="editPriceModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="editPriceModal">✕</button>
       </div>
       <p id="priceProductLabel" class="text-muted text-sm mb-12"></p>
       <form id="editPriceForm">
@@ -298,7 +300,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Elimina prodotto</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="deleteConfirmModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="deleteConfirmModal">✕</button>
       </div>
       <p class="text-muted text-sm mb-12">Confermi l'eliminazione definitiva di <strong id="deleteProductLabel"></strong>?</p>
       <div class="grid-2">
@@ -313,7 +315,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Movimenti di oggi</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="movementsModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="movementsModal">✕</button>
       </div>
       <div id="movementsList"></div>
     </div>
@@ -324,38 +326,43 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Nuovo prodotto</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="addProductModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="addProductModal">✕</button>
       </div>
       <form id="addProductForm">
         <div class="mb-8">
-          <label class="field-label">Titolo / Modello *</label>
-          <input type="text" name="titolo" class="input" required placeholder="es. HP — OmniBook 5">
+          <label class="field-label" for="addTitolo">Titolo / Modello *</label>
+          <input type="text" id="addTitolo" name="titolo" class="input" required placeholder="es. HP — OmniBook 5">
         </div>
-        <div class="grid-2 mb-8">
-          <div>
-            <label class="field-label">Codice PIM</label>
-            <input type="text" name="codice_mw" class="input" inputmode="numeric" placeholder="es. 589790">
-          </div>
-          <div>
-            <label class="field-label">EAN (facoltativo)</label>
-            <input type="text" name="ean" class="input" inputmode="numeric" placeholder="12 o 13 cifre">
+        <div class="mb-8">
+          <label class="field-label" for="addEan">EAN (facoltativo)</label>
+          <div class="input-group">
+            <input type="text" id="addEan" name="ean" class="input" inputmode="numeric" placeholder="12 o 13 cifre">
+            <button type="button" id="addProductScanBtn" class="btn btn--secondary">📷 Scansiona</button>
           </div>
         </div>
         <div class="grid-2 mb-8">
           <div>
-            <label class="field-label">Prezzo (€, opzionale)</label>
-            <input type="text" name="prezzo" class="input" inputmode="decimal" placeholder="es. 699,00">
+            <label class="field-label" for="addPim">Codice PIM</label>
+            <input type="text" id="addPim" name="codice_mw" class="input" inputmode="numeric" placeholder="es. 589790">
           </div>
           <div>
-            <label class="field-label">Giacenza iniziale</label>
-            <input type="number" name="giacenza" class="input" min="0" value="1" required>
+            <label class="field-label" for="addGiacenza">Giacenza iniziale</label>
+            <input type="number" id="addGiacenza" name="giacenza" class="input" inputmode="numeric" min="0" value="1" required>
           </div>
         </div>
-        <div class="mb-12">
-          <label class="field-label">Note (opzionale)</label>
-          <input type="text" name="note" class="input" placeholder="Note rapide...">
+        <div class="grid-2 mb-12">
+          <div>
+            <label class="field-label" for="addPrezzo">Prezzo (€, opzionale)</label>
+            <input type="text" id="addPrezzo" name="prezzo" class="input" inputmode="decimal" placeholder="es. 699,00">
+          </div>
+          <div>
+            <label class="field-label" for="addNote">Note (opzionale)</label>
+            <input type="text" id="addNote" name="note" class="input" placeholder="Note rapide…">
+          </div>
         </div>
-        <button type="submit" class="btn btn--full">Crea prodotto</button>
+        <div id="addProductDuplicate" class="conflict-box mb-12 hidden" aria-live="polite"></div>
+        <p id="addProductError" class="text-rose text-sm mb-12 hidden" role="alert"></p>
+        <button type="submit" id="addProductSubmit" class="btn btn--full">Crea prodotto</button>
       </form>
     </div>
   </dialog>
@@ -365,7 +372,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Importa CSV inventario</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="importCsvModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="importCsvModal">✕</button>
       </div>
       <p class="text-muted text-sm mb-12">
         Aggiorna giacenze e specifiche per PIM/EAN mantenendo prezzi e stato esposto sui modelli esistenti.
@@ -384,7 +391,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Backup database</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="backupModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="backupModal">✕</button>
       </div>
       <div id="backupList"></div>
     </div>
@@ -395,7 +402,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Chiudi giornata</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="closeDayModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="closeDayModal">✕</button>
       </div>
       <p class="text-muted text-sm mb-12">
         Crea un backup del database, rimuove i prodotti con giacenza 0 e azzera i contatori giornalieri (+n / -n).
@@ -416,7 +423,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">📍 Posizione in esposizione</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="locationModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="locationModal">✕</button>
       </div>
       <p id="locProductLabel" class="text-muted text-sm mb-12"></p>
 
@@ -459,7 +466,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">Assegna PC allo slot</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="assignSlotModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="assignSlotModal">✕</button>
       </div>
       <p id="assignSlotLabel" class="text-muted text-sm mb-8"></p>
       <input type="search" id="assignSearchInput" class="input mb-8" placeholder="Filtra modello da posizionare...">
@@ -472,7 +479,7 @@
     <div class="sheet">
       <div class="sheet__header">
         <h3 class="sheet__title">🗺️ Nomi dei 6 tavoli</h3>
-        <button type="button" class="btn btn--secondary btn--icon" data-close-dialog="tablesModal">✕</button>
+        <button type="button" class="btn btn--secondary btn--icon" aria-label="Chiudi" data-close-dialog="tablesModal">✕</button>
       </div>
       <form id="tablesForm">
         <div id="tablesInputsList" class="mb-12"></div>
@@ -481,10 +488,14 @@
     </div>
   </dialog>
 
-  <div id="toast" class="toast" role="status" aria-live="polite">
+  <button type="button" id="addProductFab" class="fab" aria-label="Aggiungi un nuovo prodotto">
+    <span class="fab__icon" aria-hidden="true">+</span><span class="fab__label">Nuovo</span>
+  </button>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" popover="manual">
     <span id="toastText"></span>
     <button type="button" id="toastUndoBtn" class="toast__undo hidden">Annulla</button>
   </div>
-  <script type="module" src="/static/js/app.js?v=6.2.0"></script>
+  <script type="module" src="/static/js/app.js?v=6.3.0"></script>
 </body>
 </html>

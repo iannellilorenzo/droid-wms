@@ -1,12 +1,13 @@
 // Mappa del reparto: lucine, zoom, inspector, posizionamento e assegnazione.
-import { apiRequest } from './api.js?v=6.2.0';
-import { patchSingleProduct } from './list.js?v=6.2.0';
-import { ASSIGN_MAX_RESULTS, MAP_ZOOM_STORAGE_KEY, el, state } from './state.js?v=6.2.0';
-import { closeDialog, escapeHtml, formatLocationShort, formatPrice, getTableName, openDialog, showToast } from './ui.js?v=6.2.0';
+import { apiRequest } from './api.js?v=6.3.0';
+import { hasActiveFilters } from './filters.js?v=6.3.0';
+import { patchSingleProduct } from './list.js?v=6.3.0';
+import { ASSIGN_MAX_RESULTS, MAP_ZOOM_STORAGE_KEY, el, state } from './state.js?v=6.3.0';
+import { closeDialog, escapeHtml, formatLocationShort, formatPrice, getTableName, openDialog, showToast } from './ui.js?v=6.3.0';
 
 export function renderStoreMap(filteredItems) {
   const matchingIds = new Set(filteredItems.map((p) => p.id));
-  const hasActiveFilter = Boolean(state.filters.search.trim() || state.filters.quick !== 'all' || state.filters.target || state.filters.brand || state.filters.ram || state.filters.ssd || state.filters.gpuOnly || state.filters.table || state.filters.maxPrice);
+  const hasActiveFilter = hasActiveFilters();
 
   const slotMap = new Map();
   for (const p of state.products) {

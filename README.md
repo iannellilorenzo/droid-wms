@@ -4,7 +4,7 @@
 
 droid-wms è una web app installabile (PWA) per chi lavora in un reparto di elettronica di consumo: tiene sotto controllo giacenze, prezzi, prodotti esposti e prodotti target dei brand, e a fine turno prepara da sola i report vendite da inviare. Gira interamente su uno smartphone Android, che fa da server, ed è raggiungibile in sicurezza da qualunque telefono tramite HTTPS.
 
-> Versione attuale: **6.2.0**
+> Versione attuale: **6.3.0**
 
 ---
 
@@ -18,7 +18,8 @@ In corsia le informazioni sono sparse: il gestionale aziendale dice quanti pezzi
 - Ricerca istantanea con le abbreviazioni da corsia: `slim5`, `omnibook5`, `rtx 4060` trovano subito il prodotto.
 - `+1` / `−1` con un tocco; ogni movimento è registrato e si annulla dal messaggio di conferma.
 - **Movimenti di oggi**: il registro della giornata, con *Annulla* su ogni riga ancora annullabile.
-- Filtri per marca, RAM, SSD, scheda video, prezzo massimo, esposti, da riassortire, variati oggi.
+- **+ Nuovo** sempre a portata di pollice: se cerchi un prodotto che non esiste, il modulo parte già compilato con quello che hai scritto, legge l'EAN dalla fotocamera e ti avvisa se il prodotto c'è già.
+- Filtri per marca, RAM, SSD, scheda video, prezzo massimo, esposti, da riassortire, variati oggi. I filtri attivi sono sempre visibili: si tolgono uno per uno o tutti insieme con *Azzera*.
 - Import del CSV esportato dal gestionale del negozio: aggiorna giacenze e specifiche senza perdere prezzi, note e posizioni. Le righe problematiche (anche un EAN già legato a un altro PIM) vengono scartate una per una, con il motivo.
 
 ### 🗺️ Mappa del reparto
@@ -185,7 +186,7 @@ services/
 scripts/wms-loop.sh     Supervisore con riavvio e rotazione dei log
 static/                 PWA: index.html, sw.js, manifest, icons/, css/
 static/js/              Moduli ES senza build: app (avvio ed eventi), state, ui, theme,
-                        filters, list, map, dialogs, ean, scanner, api
+                        filters, list, map, dialogs, new-product, ean, scanner, api
 tests/test_wms.py       Test automatici (unittest)
 ```
 
@@ -221,6 +222,7 @@ tests/test_wms.py       Test automatici (unittest)
 
 ## Ultime versioni
 
+- **6.3.0 — più comoda col pollice:** bottone *+ Nuovo* con controllo dei doppioni, *Azzera* accanto ai filtri, etichette dei filtri attivi, intestazione più bassa, tasti più grandi, messaggi visibili anche sopra le finestre, un prezzo scritto male non cancella più quello esistente.
 - **6.2.0 — in corsia senza giri:** azioni rapide dalla mappa, registro movimenti con Annulla, media HP anche per pezzo venduto, icona dell'app, *Esci da tutti i dispositivi*, endpoint `/health`, import CSV che non sovrascrive più un PIM per errore, frontend diviso in moduli.
 - **6.1.4 — dati affidabili:** report solo sulle vendite di oggi, pollici non più confusi con la RAM, mappa leggibile senza colori, colori personalizzati sempre leggibili, import CSV riga per riga, fotocamera che si spegne sempre.
 - **6.1.3 — stabilità e sicurezza:** niente più schermata bianca dopo i riavvii del tunnel, backup coerenti in WAL, vincoli di integrità sul database, login e messaggi d'errore blindati, log persistenti.

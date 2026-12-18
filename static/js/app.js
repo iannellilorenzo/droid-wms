@@ -1,26 +1,17 @@
-import { apiRequest } from './api.js?v=6.2.0';
-import { openBackupDialog, openMovementsDialog, openPriceDialog, openReportsDialog, openTablesDialog, renderActiveReportTab } from './dialogs.js?v=6.2.0';
-import { saveProductEan, scanner } from './ean.js?v=6.2.0';
-import { populateDynamicFilters } from './filters.js?v=6.2.0';
-import { handleCardAction, handleOptimisticQty, loadProducts, patchSingleProduct, renderList, renderLoadError } from './list.js?v=6.2.0';
-import { applyMapZoom, initMapZoom, openAssignSlotModal, openLocationModal, renderAssignCandidates, renderLocationPicker, submitLocationUpdate, updateMapScrollHints } from './map.js?v=6.2.0';
-import { MAX_CSV_BYTES, el, state } from './state.js?v=6.2.0';
-import { applyUiPreferences, initUiPreferences, setAccentFromHex, setAccentFromHsv, syncPickerToActiveTarget } from './theme.js?v=6.2.0';
-import { closeDialog, copyText, formatLocationShort, indexProduct, openDialog, showToast } from './ui.js?v=6.2.0';
+import { apiRequest } from './api.js?v=6.3.0';
+import { openBackupDialog, openMovementsDialog, openPriceDialog, openReportsDialog, openTablesDialog, renderActiveReportTab } from './dialogs.js?v=6.3.0';
+import { scanner, submitEan } from './ean.js?v=6.3.0';
+import { FILTER_FIELDS, clearFilter, clearFilters, getFilteredProducts, populateDynamicFilters, setFilter } from './filters.js?v=6.3.0';
+import { handleCardAction, handleOptimisticQty, loadProducts, patchSingleProduct, renderList, renderLoadError, setViewMode } from './list.js?v=6.3.0';
+import { applyMapZoom, initMapZoom, openAssignSlotModal, openLocationModal, renderAssignCandidates, renderLocationPicker, submitLocationUpdate, updateMapScrollHints } from './map.js?v=6.3.0';
+import { bindNewProductForm, openNewProductDialog } from './new-product.js?v=6.3.0';
+import { MAX_CSV_BYTES, el, state } from './state.js?v=6.3.0';
+import { applyUiPreferences, initUiPreferences, setAccentFromHex, setAccentFromHsv, syncPickerToActiveTarget } from './theme.js?v=6.3.0';
+import { closeDialog, copyText, formatLocationShort, indexProduct, openDialog, showToast } from './ui.js?v=6.3.0';
 
 function bindEvents() {
-  el.viewListBtn.addEventListener('click', () => {
-    state.viewMode = 'list';
-    el.viewListBtn.classList.add('view-switch__btn--active');
-    el.viewMapBtn.classList.remove('view-switch__btn--active');
-    renderList();
-  });
-  el.viewMapBtn.addEventListener('click', () => {
-    state.viewMode = 'map';
-    el.viewMapBtn.classList.add('view-switch__btn--active');
-    el.viewListBtn.classList.remove('view-switch__btn--active');
-    renderList();
-  });
+  el.viewListBtn.addEventListener('click', () => setViewMode('list'));
+  el.viewMapBtn.addEventListener('click', () => setViewMode('map'));
 
   el.mapZoomBtn.addEventListener('click', () => {
     applyMapZoom(!el.storeMap.classList.contains('store-map--zoom'), { persist: true });
@@ -122,9 +113,9 @@ function bindEvents() {
   document.getElementById('movementsList').addEventListener('click', async (ev) => {
     if (ev.target.closest('[data-movements-filter]')) {
       closeDialog('movementsModal');
-      state.filters.quick = 'changed';
-      document.getElementById('quickFilter').value = 'changed';
-      renderList();
+      clearFilters(); // altrimenti i filtri già attivi nascondevano parte dei prodotti variati
+      setFilter('quick', 'changed');
+      setViewMode('list');
       return;
     }
     const btn = ev.target.closest('[data-undo-movement]');
@@ -160,33 +151,65 @@ function bindEvents() {
     }
   });
 
-  el.searchInput.addEventListener('input', (ev) => { state.filters.search = ev.target.value; renderList(); });
-
-  const filterBindings = [['sortSelect', 'sort'], ['quickFilter', 'quick'], ['fTarget', 'target'], ['fBrand', 'brand'], ['fRam', 'ram'], ['fSsd', 'ssd'], ['fGpu', 'gpuOnly'], ['fTable', 'table'], ['fMaxPrice', 'maxPrice']];
-  for (const [domId, key] of filterBindings) {
-    const node = document.getElementById(domId);
-    node.addEventListener(node.tagName === 'INPUT' ? 'input' : 'change', (ev) => { state.filters[key] = ev.target.value; renderList(); });
-  }
-
-  document.getElementById('resetFiltersBtn').addEventListener('click', () => {
-    Object.assign(state.filters, { search: '', sort: 'esposto', quick: 'all', target: '', brand: '', ram: '', ssd: '', gpuOnly: '', table: '', maxPrice: '' });
-    el.searchInput.value = '';
-    for (const [domId, key] of filterBindings) document.getElementById(domId).value = state.filters[key];
+  // Cambiando ricerca o filtri si riparte dall'inizio dei risultati, non da metà lista
+  const refreshResults = () => {
     renderList();
+    window.scrollTo({ top: 0 });
+  };
+  const resetFilters = () => { clearFilters(); refreshResults(); };
+
+  el.searchInput.addEventListener('input', (ev) => { state.filters.search = ev.target.value; refreshResults(); });
+  el.searchInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') el.searchInput.blur(); });
+  document.getElementById('sortSelect').addEventListener('change', (ev) => { state.filters.sort = ev.target.value; refreshResults(); });
+  for (const [domId, key] of FILTER_FIELDS) {
+    const node = document.getElementById(domId);
+    node.addEventListener(node.tagName === 'INPUT' ? 'input' : 'change', (ev) => { state.filters[key] = ev.target.value; refreshResults(); });
+  }
+  el.resetFiltersBtn.addEventListener('click', resetFilters);
+  el.activeFilters.addEventListener('click', (ev) => {
+    const chip = ev.target.closest('[data-clear-filter]');
+    if (!chip) return;
+    clearFilter(chip.dataset.clearFilter);
+    refreshResults();
+  });
+  el.stats.addEventListener('click', (ev) => {
+    if (!ev.target.closest('[data-show-unplaced]')) return;
+    setFilter('table', 'unassigned');
+    setViewMode('list'); // sulla mappa non comparirebbero: non hanno ancora una lucina
+    window.scrollTo({ top: 0 });
   });
 
-  el.filterToggleBtn.addEventListener('click', () => el.filterDrawer.classList.toggle('hidden'));
+  const toggleDrawer = (open) => {
+    el.filterDrawer.classList.toggle('hidden', !open);
+    el.filterToggleBtn.setAttribute('aria-expanded', String(open));
+  };
+  el.filterToggleBtn.addEventListener('click', () => toggleDrawer(el.filterDrawer.classList.contains('hidden')));
+  el.applyFiltersBtn.addEventListener('click', () => toggleDrawer(false));
+
+  el.addProductFab.addEventListener('click', () => openNewProductDialog(getFilteredProducts().length ? '' : state.filters.search));
+  el.list.addEventListener('click', (ev) => {
+    const action = ev.target.closest('[data-empty-action]')?.dataset.emptyAction;
+    if (action === 'reset') resetFilters();
+    if (action === 'add') openNewProductDialog(state.filters.search);
+  });
+  bindNewProductForm();
+  // In cima il bottone ha l'etichetta, scorrendo si riduce a un cerchio per coprire meno le card
+  window.addEventListener('scroll', () => el.addProductFab.classList.toggle('fab--compact', window.scrollY > 80), { passive: true });
 
   const menuBtn = document.getElementById('menuToggleBtn');
-  menuBtn.addEventListener('click', (ev) => { ev.stopPropagation(); el.menuDropdown.classList.toggle('hidden'); });
-  document.addEventListener('click', (ev) => { if (!el.menuDropdown.contains(ev.target) && ev.target !== menuBtn) el.menuDropdown.classList.add('hidden'); });
+  const toggleMenu = (open) => {
+    el.menuDropdown.classList.toggle('hidden', !open);
+    menuBtn.setAttribute('aria-expanded', String(open));
+  };
+  menuBtn.addEventListener('click', (ev) => { ev.stopPropagation(); toggleMenu(el.menuDropdown.classList.contains('hidden')); });
+  document.addEventListener('click', (ev) => { if (!el.menuDropdown.contains(ev.target)) toggleMenu(false); });
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') toggleMenu(false); });
 
   el.menuDropdown.addEventListener('click', async (ev) => {
     const item = ev.target.closest('[data-menu]');
     if (!item) return;
-    el.menuDropdown.classList.add('hidden');
+    toggleMenu(false);
     switch (item.dataset.menu) {
-      case 'add-product': openDialog('addProductModal'); break;
       case 'import-csv': openDialog('importCsvModal'); break;
       case 'reports': await openReportsDialog(); break;
       case 'movements': await openMovementsDialog(); break;
@@ -249,7 +272,7 @@ function bindEvents() {
 
   document.getElementById('eanManualForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    if (state.activeProductId) await saveProductEan(state.activeProductId, el.eanManualInput.value.trim());
+    await submitEan(el.eanManualInput.value.trim());
   });
   const photoInput = document.getElementById('eanPhotoInput');
   document.getElementById('eanPhotoTrigger').addEventListener('click', () => photoInput.click());
@@ -293,14 +316,6 @@ function bindEvents() {
       state.expandedIds.delete(id);
       populateDynamicFilters();
       closeDialog('deleteConfirmModal'); renderList(); showToast('Prodotto eliminato');
-    } catch (err) { showToast(err.message); }
-  });
-
-  document.getElementById('addProductForm').addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    try {
-      const created = await apiRequest('/api/products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(new FormData(ev.target).entries())) });
-      patchSingleProduct(created); ev.target.reset(); closeDialog('addProductModal'); showToast('Prodotto aggiunto');
     } catch (err) { showToast(err.message); }
   });
 

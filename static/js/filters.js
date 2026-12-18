@@ -1,6 +1,43 @@
 // Filtri, ordinamento e statistiche della lista prodotti.
-import { el, state } from './state.js?v=6.2.0';
-import { escapeHtml } from './ui.js?v=6.2.0';
+import { el, state } from './state.js?v=6.3.0';
+import { escapeHtml } from './ui.js?v=6.3.0';
+
+// [id del campo, chiave in state.filters, nome mostrato nell'etichetta del filtro attivo]
+export const FILTER_FIELDS = [
+  ['quickFilter', 'quick', 'Stato'],
+  ['fTarget', 'target', 'Target'],
+  ['fBrand', 'brand', 'Marchio'],
+  ['fGpu', 'gpuOnly', 'GPU'],
+  ['fRam', 'ram', 'RAM'],
+  ['fSsd', 'ssd', 'SSD'],
+  ['fTable', 'table', 'Tavolo'],
+  ['fMaxPrice', 'maxPrice', 'Prezzo'],
+];
+const emptyValue = (key) => (key === 'quick' ? 'all' : '');
+
+export function activeFilterFields() {
+  return FILTER_FIELDS.filter(([, key]) => state.filters[key] !== emptyValue(key));
+}
+
+export function hasActiveFilters() {
+  return Boolean(state.filters.search.trim()) || activeFilterFields().length > 0;
+}
+
+export function setFilter(key, value) {
+  state.filters[key] = value;
+  document.getElementById(FILTER_FIELDS.find(([, k]) => k === key)[0]).value = value;
+}
+
+// L'ordinamento non è un filtro: azzerando resta quello scelto
+export function clearFilters() {
+  state.filters.search = '';
+  el.searchInput.value = '';
+  for (const [, key] of FILTER_FIELDS) setFilter(key, emptyValue(key));
+}
+
+export function clearFilter(key) {
+  setFilter(key, emptyValue(key));
+}
 
 export function populateDynamicFilters() {
   const brands = [...new Set(state.products.map((p) => p.meta.marchio).filter(Boolean))].sort();
@@ -25,9 +62,15 @@ export function populateDynamicFilters() {
 
   const tableSelect = document.getElementById('fTable');
   const curTable = tableSelect.value;
-  tableSelect.innerHTML = '<option value="">Tutti i tavoli</option><option value="unassigned">Esposti senza tavolo</option>' +
+  tableSelect.innerHTML = '<option value="">Tutti</option><option value="unassigned">Esposti senza tavolo</option>' +
     state.tavoli.map((t) => `<option value="${t.id}">${escapeHtml(t.nome)}</option>`).join('');
   tableSelect.value = curTable;
+
+  // Se un'opzione è sparita (es. eliminato l'ultimo prodotto di una marca) il menu torna a
+  // "Tutti" ma il filtro restava attivo di nascosto: riallineo lo stato ai menu.
+  for (const [domId, key] of FILTER_FIELDS) {
+    if (key !== 'maxPrice') state.filters[key] = document.getElementById(domId).value || emptyValue(key);
+  }
 }
 
 export function getFilterContext() {
@@ -92,13 +135,22 @@ export function sortProducts(list, sort) {
 export function updateStatsSummary(items = getFilteredProducts()) {
   const totalPcs = items.reduce((acc, p) => acc + p.giacenza, 0);
   const esposti = items.filter((p) => p.esposto);
-  const onTable = esposti.filter((p) => p.tavolo && p.lato && p.posizione).length;
-  const toPlace = esposti.length - onTable;
-  const placement = esposti.length ? ` (${onTable} sul tavolo${toPlace ? `, ${toPlace} da posizionare` : ''})` : '';
-  el.stats.textContent = `${items.length} modelli • ${totalPcs} pz • ${esposti.length} esposti${placement}`;
+  const toPlace = esposti.filter((p) => !p.tavolo).length;
+  const placement = toPlace
+    ? ` • <button type="button" class="link-btn" data-show-unplaced>${toPlace} da posizionare</button>`
+    : '';
+  el.stats.innerHTML = `<div><strong>${items.length}</strong> ${items.length === 1 ? 'modello' : 'modelli'} • <strong>${totalPcs}</strong> pz</div><div>${esposti.length} esposti${placement}</div>`;
+  el.applyFiltersBtn.textContent = items.length === 1 ? 'Mostra 1 modello' : `Mostra ${items.length} modelli`;
 }
 
 export function updateFilterBadge() {
-  const activeCount = [state.filters.target, state.filters.brand, state.filters.ram, state.filters.ssd, state.filters.gpuOnly, state.filters.table, state.filters.maxPrice].filter(Boolean).length;
-  el.filterToggleBtn.textContent = activeCount > 0 ? `Filtri (${activeCount})` : 'Filtri';
+  const active = activeFilterFields();
+  el.filterToggleBtn.textContent = active.length > 0 ? `Filtri (${active.length})` : 'Filtri';
+  el.resetFiltersBtn.classList.toggle('hidden', !hasActiveFilters());
+  el.activeFilters.classList.toggle('hidden', active.length === 0);
+  el.activeFilters.innerHTML = active.map(([domId, key, label]) => {
+    const node = document.getElementById(domId);
+    const value = key === 'maxPrice' ? `max € ${node.value}` : node.selectedOptions[0]?.textContent || '';
+    return `<button type="button" class="chip" data-clear-filter="${key}" aria-label="Togli filtro ${escapeHtml(label)}: ${escapeHtml(value)}">${escapeHtml(label)}: <strong>${escapeHtml(value)}</strong> <span aria-hidden="true">✕</span></button>`;
+  }).join('');
 }

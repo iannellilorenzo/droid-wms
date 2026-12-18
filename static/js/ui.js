@@ -1,13 +1,22 @@
 // Utility di interfaccia: toast, dialog, formattazione, appunti.
-import { scanner } from './ean.js?v=6.2.0';
-import { el, state } from './state.js?v=6.2.0';
-import { syncPickerToActiveTarget } from './theme.js?v=6.2.0';
+import { scanner } from './ean.js?v=6.3.0';
+import { el, state } from './state.js?v=6.3.0';
+import { syncPickerToActiveTarget } from './theme.js?v=6.3.0';
 
 export let toastTimer = null;
+// Popover = livello superiore del browser: prima, con un dialog aperto, il messaggio (anche
+// d'errore) restava nascosto dietro. Chiudo e riapro per stare sopra all'ultimo dialog aperto.
+function raiseToast() {
+  if (typeof el.toast.showPopover !== 'function') return;
+  if (el.toast.matches(':popover-open')) el.toast.hidePopover();
+  el.toast.showPopover();
+}
+
 export function showToast(message, { undoMovementId = null } = {}) {
   el.toastText.textContent = message;
   state.lastMovementId = undoMovementId;
   el.toastUndoBtn.classList.toggle('hidden', !undoMovementId);
+  raiseToast();
   el.toast.classList.add('toast--visible');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
