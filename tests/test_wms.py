@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
+import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -115,6 +118,79 @@ class TestRepositoryAndReports(unittest.TestCase):
         omni5_sec = next(s for s in reports["hp"]["sections"] if s["categoria"] == "OmniBook 5")
         self.assertEqual(len(omni5_sec["items"]), 2)
         self.assertEqual(omni5_sec["media_prezzo"], 800.0)
+
+
+class TestBackups(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.test_db = Database(base / "test.db", base / "backups")
+        self.test_db.init_schema()
+        self.repo = ProductRepository(self.test_db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_online_backup_includes_wal_frames_blocked_by_reader(self):
+        self.repo.create(codice_mw="100001", ean=None, titolo="Prodotto A", prezzo=10.0, giacenza=1)
+        reader = sqlite3.connect(str(self.test_db.db_path))
+        try:
+            # Un lettore con snapshot aperto impedisce al checkpoint di riportare i frame nel file .db:
+            # la vecchia copia del solo file principale avrebbe perso il prodotto B.
+            reader.execute("BEGIN")
+            reader.execute("SELECT COUNT(*) FROM prodotti").fetchone()
+            self.repo.create(codice_mw="100002", ean=None, titolo="Prodotto B", prezzo=20.0, giacenza=2)
+            backup = self.test_db.create_backup(prefix="auto")
+        finally:
+            reader.rollback()
+            reader.close()
+
+        self.assertTrue(backup.is_file())
+        self.assertFalse(Path(f"{backup}-wal").exists())
+        self.assertFalse(any(p.name.endswith(".tmp") for p in backup.parent.iterdir()))
+        with sqlite3.connect(f"file:{backup}?mode=ro", uri=True) as conn:
+            titles = {r[0] for r in conn.execute("SELECT titolo FROM prodotti")}
+            self.assertEqual(titles, {"Prodotto A", "Prodotto B"})
+            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        if os.name == "posix":
+            self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+
+    def test_backup_names_are_unique_within_same_second(self):
+        first = self.test_db.create_backup(prefix="auto")
+        second = self.test_db.create_backup(prefix="auto")
+        self.assertNotEqual(first, second)
+        self.assertTrue(first.is_file() and second.is_file())
+
+    def test_rotation_keeps_manual_backups(self):
+        bdir = self.test_db.backup_dir
+        bdir.mkdir(parents=True, exist_ok=True)
+        manual = [bdir / "inventario_PRE_V610_20261129_213950.db", bdir / "pre_vincoli_20261218_120000.db"]
+        for path in manual:
+            path.write_bytes(b"manuale")
+            os.utime(path, (1, 1))  # i piu' vecchi in assoluto
+        now = time.time()
+        for i in range(35):
+            path = bdir / f"chiusura_202612{i // 10 + 10:02d}_1000{i % 10:02d}.db"
+            path.write_bytes(b"auto")
+            os.utime(path, (now - 1000 + i, now - 1000 + i))
+
+        removed = self.test_db.rotate_backups(keep=30)
+        self.assertEqual(len(removed), 5)
+        remaining = {p.name for p in bdir.glob("*.db")}
+        for path in manual:
+            self.assertIn(path.name, remaining)
+        self.assertEqual(len([n for n in remaining if n.startswith("chiusura_")]), 30)
+
+    def test_close_day_backup_then_reset(self):
+        p = self.repo.create(codice_mw="100003", ean=None, titolo="Da vendere", prezzo=5.0, giacenza=1)
+        self.repo.adjust_quantity(int(p["id"]), -1)
+        backup = self.test_db.close_day_and_reset()
+        self.assertTrue(backup.name.startswith("chiusura_"))
+        with sqlite3.connect(f"file:{backup}?mode=ro", uri=True) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM prodotti").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM movimenti").fetchone()[0], 2)
+        self.assertEqual(self.repo.list_all(), [])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-import shutil
+import os
+import re
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -12,6 +13,11 @@ from typing import Any, Iterator
 from config import SETTINGS
 
 DB_LOCK = threading.RLock()
+
+BACKUP_KEEP = 30
+# Solo i backup automatici (<prefisso>_AAAAMMGG_HHMMSS[_n].db) partecipano alla rotazione:
+# quelli manuali o pre-migrazione (es. inventario_PRE_V610_..., pre_vincoli_...) non vengono mai cancellati.
+ROTATING_BACKUP_RE = re.compile(r"^(?:auto|chiusura|inventario)_\d{8}_\d{6}(?:_\d+)?\.db$")
 
 
 class DomainError(Exception):
@@ -157,19 +163,65 @@ class Database:
     def price_column(self) -> str:
         return self._price_col
 
-    def create_backup(self, prefix: str = "inventario") -> Path:
-        self.backup_dir.mkdir(parents=True, exist_ok=True)
-        with DB_LOCK, self.connect() as conn:
-            conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
-
+    def _unique_backup_path(self, prefix: str) -> Path:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         dest = self.backup_dir / f"{prefix}_{stamp}.db"
-        shutil.copy2(self.db_path, dest)
-
-        backups = sorted(self.backup_dir.glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
-        for old_file in backups[30:]:
-            old_file.unlink(missing_ok=True)
+        counter = 1
+        while dest.exists():
+            dest = self.backup_dir / f"{prefix}_{stamp}_{counter}.db"
+            counter += 1
         return dest
+
+    @staticmethod
+    def _remove_sqlite_files(path: Path) -> None:
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            Path(f"{path}{suffix}").unlink(missing_ok=True)
+
+    def create_backup(self, prefix: str = "inventario", *, rotate: bool = True) -> Path:
+        """Backup coerente anche in WAL tramite SQLite Online Backup API.
+
+        La copia viene scritta su un file temporaneo nella cartella backup, verificata con
+        PRAGMA integrity_check, convertita in journal_mode=DELETE (file singolo autonomo),
+        protetta con permessi 600 e solo alla fine rinominata atomicamente nel nome definitivo.
+        """
+        self.backup_dir.mkdir(parents=True, exist_ok=True)
+        dest = self._unique_backup_path(prefix)
+        tmp = self.backup_dir / f".{dest.name}.tmp"
+        self._remove_sqlite_files(tmp)
+
+        try:
+            dst = sqlite3.connect(str(tmp))
+            try:
+                with DB_LOCK, self.connect() as src:
+                    src.backup(dst)
+                dst.execute("PRAGMA journal_mode = DELETE")
+                result = dst.execute("PRAGMA integrity_check").fetchone()
+                if not result or result[0] != "ok":
+                    raise DomainError(f"Backup non valido (integrity_check: {result[0] if result else 'nessun esito'})", 500)
+            finally:
+                dst.close()
+            Path(f"{tmp}-wal").unlink(missing_ok=True)
+            Path(f"{tmp}-shm").unlink(missing_ok=True)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, dest)
+        except Exception:
+            self._remove_sqlite_files(tmp)
+            raise
+
+        if rotate:
+            self.rotate_backups()
+        return dest
+
+    def rotate_backups(self, keep: int = BACKUP_KEEP) -> list[Path]:
+        rotating = sorted(
+            (p for p in self.backup_dir.glob("*.db") if ROTATING_BACKUP_RE.match(p.name)),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        removed = rotating[keep:]
+        for old_file in removed:
+            old_file.unlink(missing_ok=True)
+        return removed
 
     def close_day_and_reset(self) -> Path:
         backup_file = self.create_backup(prefix="chiusura")
