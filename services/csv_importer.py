@@ -33,6 +33,7 @@ def import_inventory_csv(raw_bytes: bytes) -> ImportSummary:
         "Processore", "RAM", "SSD", "Display", "Scheda video",
     )
 
+    db.ensure_initialized()
     with DB_LOCK, db.connect() as conn:
         with conn:
             for row in reader:

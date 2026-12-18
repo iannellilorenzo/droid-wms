@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -18,6 +19,43 @@ BACKUP_KEEP = 30
 # Solo i backup automatici (<prefisso>_AAAAMMGG_HHMMSS[_n].db) partecipano alla rotazione:
 # quelli manuali o pre-migrazione (es. inventario_PRE_V610_..., pre_vincoli_...) non vengono mai cancellati.
 ROTATING_BACKUP_RE = re.compile(r"^(?:auto|chiusura|inventario)_\d{8}_\d{6}(?:_\d+)?\.db$")
+
+log = logging.getLogger("droid_wms.db")
+
+# Vincoli di integrità aggiunti in modo idempotente e non distruttivo (nessun rebuild di tabella):
+# indice univoco parziale sugli slot + trigger di validazione (SQLite non consente ADD CONSTRAINT CHECK).
+SLOT_INDEX_NAME = "idx_prodotti_slot_unique"
+SLOT_INDEX_SQL = (
+    f"CREATE UNIQUE INDEX IF NOT EXISTS {SLOT_INDEX_NAME} "
+    "ON prodotti(tavolo, lato, posizione) WHERE tavolo IS NOT NULL"
+)
+INTEGRITY_ERROR_MARKER = "droid-wms: valori prodotto non validi"
+_INVALID_QTY_SQL = "NEW.giacenza < 0 OR NEW.giacenza_base < 0 OR NEW.esposto NOT IN (0, 1)"
+_INVALID_SLOT_SQL = (
+    "(NEW.tavolo IS NULL AND (NEW.lato IS NOT NULL OR NEW.posizione IS NOT NULL)) OR "
+    "(NEW.tavolo IS NOT NULL AND (NEW.tavolo NOT BETWEEN 1 AND 6 "
+    "OR NEW.lato IS NULL OR NEW.lato NOT IN ('interna', 'esterna') "
+    "OR NEW.posizione IS NULL OR NEW.posizione NOT BETWEEN 1 AND 8))"
+)
+INTEGRITY_TRIGGERS: dict[str, str] = {
+    "trg_prodotti_valida_insert": (
+        "CREATE TRIGGER IF NOT EXISTS trg_prodotti_valida_insert BEFORE INSERT ON prodotti FOR EACH ROW "
+        f"WHEN ({_INVALID_QTY_SQL}) OR ({_INVALID_SLOT_SQL}) "
+        f"BEGIN SELECT RAISE(ABORT, '{INTEGRITY_ERROR_MARKER}'); END"
+    ),
+    "trg_prodotti_valida_qty": (
+        "CREATE TRIGGER IF NOT EXISTS trg_prodotti_valida_qty "
+        "BEFORE UPDATE OF giacenza, giacenza_base, esposto ON prodotti FOR EACH ROW "
+        f"WHEN {_INVALID_QTY_SQL} "
+        f"BEGIN SELECT RAISE(ABORT, '{INTEGRITY_ERROR_MARKER}'); END"
+    ),
+    "trg_prodotti_valida_slot": (
+        "CREATE TRIGGER IF NOT EXISTS trg_prodotti_valida_slot "
+        "BEFORE UPDATE OF tavolo, lato, posizione ON prodotti FOR EACH ROW "
+        f"WHEN {_INVALID_SLOT_SQL} "
+        f"BEGIN SELECT RAISE(ABORT, '{INTEGRITY_ERROR_MARKER}'); END"
+    ),
+}
 
 
 class DomainError(Exception):
@@ -152,6 +190,81 @@ class Database:
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_prodotti_ean ON prodotti(ean)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_movimenti_created ON movimenti(created_at DESC)")
 
+        self._migrate_integrity_constraints()
+        self._initialized = True
+
+    def _migrate_integrity_constraints(self) -> None:
+        """Aggiunge indice univoco sugli slot e trigger di validazione, una sola volta.
+
+        - Idempotente: se tutto esiste già non fa nulla (nessun backup, nessuna scrittura).
+        - Se nel DB ci sono già slot duplicati l'indice viene saltato con un warning, senza crash.
+        - Su un DB con dati la migrazione è preceduta da un backup verificato non soggetto a rotazione;
+          se il backup fallisce la migrazione viene rinviata e l'app parte comunque.
+        """
+        with DB_LOCK:
+            with self.connect() as conn:
+                existing = {
+                    r["name"]
+                    for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger')")
+                }
+                missing_index = SLOT_INDEX_NAME not in existing
+                missing_triggers = [name for name in INTEGRITY_TRIGGERS if name not in existing]
+                if not missing_index and not missing_triggers:
+                    return
+                duplicates = []
+                if missing_index:
+                    duplicates = conn.execute(
+                        """
+                        SELECT tavolo, lato, posizione, COUNT(*) AS n
+                          FROM prodotti
+                         WHERE tavolo IS NOT NULL
+                         GROUP BY tavolo, lato, posizione
+                        HAVING COUNT(*) > 1
+                        """
+                    ).fetchall()
+                has_data = bool(conn.execute("SELECT EXISTS(SELECT 1 FROM prodotti)").fetchone()[0])
+
+            create_index = missing_index and not duplicates
+            if duplicates:
+                log.warning(
+                    "Indice %s non creato: slot duplicati nel DB %s. Correggi le posizioni dalla mappa.",
+                    SLOT_INDEX_NAME,
+                    [(d["tavolo"], d["lato"], d["posizione"], d["n"]) for d in duplicates],
+                )
+            if not create_index and not missing_triggers:
+                return
+
+            if has_data:
+                try:
+                    backup = self.create_backup(prefix="pre_vincoli", rotate=False)
+                except Exception:
+                    log.exception("Backup pre-migrazione fallito: migrazione vincoli rinviata")
+                    return
+                log.warning("Backup verificato prima della migrazione vincoli: %s", backup.name)
+
+            try:
+                with self.connect() as conn:
+                    conn.isolation_level = None
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        if create_index:
+                            conn.execute(SLOT_INDEX_SQL)
+                        for name in missing_triggers:
+                            conn.execute(INTEGRITY_TRIGGERS[name])
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
+            except Exception:
+                log.exception("Migrazione vincoli fallita: rollback eseguito, DB invariato")
+                return
+            log.log(
+                logging.WARNING if has_data else logging.INFO,
+                "Migrazione vincoli completata (indice slot: %s, trigger: %s)",
+                "creato" if create_index else "saltato",
+                ", ".join(missing_triggers) or "nessuno",
+            )
+
     @property
     def select_cols(self) -> str:
         return (
@@ -224,6 +337,7 @@ class Database:
         return removed
 
     def close_day_and_reset(self) -> Path:
+        self.ensure_initialized()
         backup_file = self.create_backup(prefix="chiusura")
         with DB_LOCK, self.connect() as conn:
             with conn:
@@ -236,9 +350,11 @@ class Database:
 
 
     def ensure_initialized(self) -> None:
-        if not self._initialized:
-            self.init_schema()
-            self._initialized = True
+        if self._initialized:
+            return
+        with DB_LOCK:
+            if not self._initialized:
+                self.init_schema()
 
 
 class ProductRepository:
@@ -253,6 +369,7 @@ class ProductRepository:
             ).fetchall()
 
     def get_by_id(self, pid: int) -> sqlite3.Row:
+        self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             row = conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
             if not row:
@@ -269,6 +386,7 @@ class ProductRepository:
         giacenza: int,
         note: str = "",
     ) -> sqlite3.Row:
+        self.db.ensure_initialized()
         try:
             with DB_LOCK, self.db.connect() as conn:
                 with conn:
@@ -290,9 +408,12 @@ class ProductRepository:
                         )
                     return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
         except sqlite3.IntegrityError as exc:
+            if INTEGRITY_ERROR_MARKER in str(exc):
+                raise DomainError("Valori prodotto non validi", 400) from exc
             raise DomainError("Codice PIM o EAN già presente in inventario", 409) from exc
 
     def delete(self, pid: int) -> None:
+        self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             with conn:
                 cur = conn.execute("DELETE FROM prodotti WHERE id = ?", (pid,))
@@ -300,6 +421,7 @@ class ProductRepository:
                     raise DomainError("Prodotto non trovato", 404)
 
     def adjust_quantity(self, pid: int, delta: int, motivo: str = "manuale") -> tuple[sqlite3.Row, int | None]:
+        self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             with conn:
                 row = conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
@@ -328,6 +450,7 @@ class ProductRepository:
                 return updated, movement_id
 
     def undo_movement(self, movement_id: int) -> sqlite3.Row:
+        self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             with conn:
                 mov = conn.execute("SELECT * FROM movimenti WHERE id = ?", (movement_id,)).fetchone()
@@ -349,6 +472,7 @@ class ProductRepository:
                 return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
 
     def set_esposto(self, pid: int, esposto: bool) -> sqlite3.Row:
+        self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             with conn:
                 if esposto:
@@ -391,6 +515,21 @@ class ProductRepository:
         resolution: str = "check",
     ) -> dict[str, Any]:
         self.db.ensure_initialized()
+        if resolution not in ("check", "swap", "replace"):
+            raise DomainError("Risoluzione conflitto non valida", 400)
+        try:
+            return self._set_posizione_tx(pid, tavolo, lato, posizione, resolution)
+        except sqlite3.IntegrityError as exc:
+            raise DomainError("Slot appena occupato da un altro prodotto: ricarica e riprova", 409) from exc
+
+    def _set_posizione_tx(
+        self,
+        pid: int,
+        tavolo: int | None,
+        lato: str | None,
+        posizione: int | None,
+        resolution: str,
+    ) -> dict[str, Any]:
         with DB_LOCK, self.db.connect() as conn:
             with conn:
                 prod = conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
@@ -423,6 +562,12 @@ class ProductRepository:
                 if occ:
                     occ_id = int(occ["id"])
                     affected_ids.append(occ_id)
+                    # Libera prima lo slot attuale del prodotto: con l'indice univoco sugli slot
+                    # l'occupante non può ricevere la vecchia posizione finché è ancora occupata.
+                    conn.execute(
+                        "UPDATE prodotti SET tavolo = NULL, lato = NULL, posizione = NULL WHERE id = ?",
+                        (pid,),
+                    )
                     if resolution == "swap":
                         old_t, old_l, old_p = prod["tavolo"], prod["lato"], prod["posizione"]
                         conn.execute(
@@ -446,6 +591,7 @@ class ProductRepository:
                 return {"conflict": False, "rows": [r for r in rows if r]}
 
     def set_price(self, pid: int, prezzo: float | None) -> sqlite3.Row:
+        self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             with conn:
                 cur = conn.execute(
@@ -457,6 +603,7 @@ class ProductRepository:
                 return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
 
     def set_ean(self, pid: int, ean: str) -> sqlite3.Row:
+        self.db.ensure_initialized()
         try:
             with DB_LOCK, self.db.connect() as conn:
                 with conn:
@@ -471,6 +618,7 @@ class ProductRepository:
             raise DomainError("Questo EAN è già associato a un altro prodotto", 409) from exc
 
     def set_note(self, pid: int, note: str) -> sqlite3.Row:
+        self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             with conn:
                 cur = conn.execute(
@@ -482,6 +630,7 @@ class ProductRepository:
                 return conn.execute(f"SELECT {self.db.select_cols} FROM prodotti WHERE id = ?", (pid,)).fetchone()
 
     def list_recent_movements(self, limit: int = 50) -> list[dict[str, Any]]:
+        self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             rows = conn.execute(
                 """
@@ -497,6 +646,7 @@ class ProductRepository:
 
     def get_today_sales_rows(self) -> list[dict[str, Any]]:
         """Restituisce i prodotti con vendite nette positive nella giornata corrente."""
+        self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
             rows = conn.execute(
                 f"""

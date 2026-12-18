@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 
 from database import Database, DomainError, ProductRepository
@@ -13,6 +14,17 @@ from services.csv_importer import import_inventory_csv
 from services.reports import build_daily_reports
 import database as db_module
 import services.csv_importer as importer_module
+
+
+@contextmanager
+def raw_conn(path, uri=False):
+    """Connessione SQLite di test: commit a fine blocco e chiusura garantita."""
+    conn = sqlite3.connect(str(path), uri=uri)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 class TestCatalogAndTargets(unittest.TestCase):
@@ -148,7 +160,7 @@ class TestBackups(unittest.TestCase):
         self.assertTrue(backup.is_file())
         self.assertFalse(Path(f"{backup}-wal").exists())
         self.assertFalse(any(p.name.endswith(".tmp") for p in backup.parent.iterdir()))
-        with sqlite3.connect(f"file:{backup}?mode=ro", uri=True) as conn:
+        with raw_conn(f"file:{backup}?mode=ro", uri=True) as conn:
             titles = {r[0] for r in conn.execute("SELECT titolo FROM prodotti")}
             self.assertEqual(titles, {"Prodotto A", "Prodotto B"})
             self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "delete")
@@ -187,10 +199,145 @@ class TestBackups(unittest.TestCase):
         self.repo.adjust_quantity(int(p["id"]), -1)
         backup = self.test_db.close_day_and_reset()
         self.assertTrue(backup.name.startswith("chiusura_"))
-        with sqlite3.connect(f"file:{backup}?mode=ro", uri=True) as conn:
+        with raw_conn(f"file:{backup}?mode=ro", uri=True) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM prodotti").fetchone()[0], 1)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM movimenti").fetchone()[0], 2)
         self.assertEqual(self.repo.list_all(), [])
+
+
+class TestIntegrityConstraints(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.db_path = base / "test.db"
+        self.backup_dir = base / "backups"
+        self.test_db = Database(self.db_path, self.backup_dir)
+        self.test_db.init_schema()
+        self.repo = ProductRepository(self.test_db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _objects(self):
+        with raw_conn(str(self.db_path)) as conn:
+            return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger')")}
+
+    def _drop_constraints(self):
+        with raw_conn(str(self.db_path)) as conn:
+            conn.execute(f"DROP INDEX IF EXISTS {db_module.SLOT_INDEX_NAME}")
+            for name in db_module.INTEGRITY_TRIGGERS:
+                conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+
+    def _new(self, pim):
+        return int(self.repo.create(codice_mw=pim, ean=None, titolo=f"PC {pim}", prezzo=100.0, giacenza=2)["id"])
+
+    def test_fresh_db_has_constraints_without_backup(self):
+        objects = self._objects()
+        self.assertIn(db_module.SLOT_INDEX_NAME, objects)
+        for name in db_module.INTEGRITY_TRIGGERS:
+            self.assertIn(name, objects)
+        self.assertEqual(list(self.backup_dir.glob("*.db")), [])
+
+    def test_migration_on_existing_data_is_preceded_by_verified_backup_and_idempotent(self):
+        self._new("200001")
+        self._drop_constraints()
+
+        legacy = Database(self.db_path, self.backup_dir)
+        legacy.init_schema()
+        backups = list(self.backup_dir.glob("pre_vincoli_*.db"))
+        self.assertEqual(len(backups), 1)
+        with raw_conn(f"file:{backups[0]}?mode=ro", uri=True) as conn:
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM prodotti").fetchone()[0], 1)
+            names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+            self.assertNotIn(db_module.SLOT_INDEX_NAME, names)
+        self.assertIn(db_module.SLOT_INDEX_NAME, self._objects())
+
+        Database(self.db_path, self.backup_dir).init_schema()
+        self.assertEqual(len(list(self.backup_dir.glob("pre_vincoli_*.db"))), 1)
+        # I backup pre-migrazione non partecipano alla rotazione
+        self.assertFalse(db_module.ROTATING_BACKUP_RE.match(backups[0].name))
+
+    def test_duplicate_slots_skip_index_without_crash(self):
+        a, b = self._new("200002"), self._new("200003")
+        self._drop_constraints()
+        with raw_conn(str(self.db_path)) as conn:
+            conn.execute("UPDATE prodotti SET tavolo = 2, lato = 'interna', posizione = 3, esposto = 1 WHERE id IN (?, ?)", (a, b))
+
+        with self.assertLogs("droid_wms.db", level="WARNING") as logs:
+            Database(self.db_path, self.backup_dir).init_schema()
+        self.assertTrue(any("duplicati" in line for line in logs.output))
+        objects = self._objects()
+        self.assertNotIn(db_module.SLOT_INDEX_NAME, objects)
+        for name in db_module.INTEGRITY_TRIGGERS:
+            self.assertIn(name, objects)
+        with raw_conn(str(self.db_path)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM prodotti WHERE tavolo = 2").fetchone()[0], 2)
+
+    def test_triggers_reject_invalid_values(self):
+        pid = self._new("200004")
+        invalid_updates = [
+            "UPDATE prodotti SET giacenza = -1 WHERE id = ?",
+            "UPDATE prodotti SET esposto = 2 WHERE id = ?",
+            "UPDATE prodotti SET tavolo = 7, lato = 'interna', posizione = 1 WHERE id = ?",
+            "UPDATE prodotti SET tavolo = 1, lato = 'sopra', posizione = 1 WHERE id = ?",
+            "UPDATE prodotti SET tavolo = 1, lato = 'interna', posizione = 9 WHERE id = ?",
+            "UPDATE prodotti SET tavolo = 1, lato = NULL, posizione = 1 WHERE id = ?",
+            "UPDATE prodotti SET lato = 'interna' WHERE id = ?",
+        ]
+        with raw_conn(str(self.db_path)) as conn:
+            for sql in invalid_updates:
+                with self.subTest(sql=sql):
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        conn.execute(sql, (pid,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("INSERT INTO prodotti (titolo, giacenza) VALUES ('X', -3)")
+            conn.execute("UPDATE prodotti SET prezzo = 199.0, note = 'ok' WHERE id = ?", (pid,))
+
+    def test_unique_slot_index_blocks_second_product(self):
+        a, b = self._new("200005"), self._new("200006")
+        self.repo.set_posizione(a, 3, "esterna", 4, "check")
+        with raw_conn(str(self.db_path)) as conn:
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE prodotti SET tavolo = 3, lato = 'esterna', posizione = 4 WHERE id = ?", (b,))
+
+    def test_set_posizione_check_swap_replace_with_unique_index(self):
+        a, b = self._new("200007"), self._new("200008")
+        self.repo.set_posizione(a, 1, "interna", 1, "check")
+        self.repo.set_posizione(b, 2, "esterna", 5, "check")
+
+        res = self.repo.set_posizione(a, 2, "esterna", 5, "check")
+        self.assertTrue(res["conflict"])
+        self.assertEqual(res["occupant"]["id"], b)
+
+        res = self.repo.set_posizione(a, 2, "esterna", 5, "swap")
+        self.assertFalse(res["conflict"])
+        pa, pb = self.repo.get_by_id(a), self.repo.get_by_id(b)
+        self.assertEqual((pa["tavolo"], pa["lato"], pa["posizione"], pa["esposto"]), (2, "esterna", 5, 1))
+        self.assertEqual((pb["tavolo"], pb["lato"], pb["posizione"], pb["esposto"]), (1, "interna", 1, 1))
+
+        self.repo.set_posizione(a, 1, "interna", 1, "replace")
+        pa, pb = self.repo.get_by_id(a), self.repo.get_by_id(b)
+        self.assertEqual((pa["tavolo"], pa["lato"], pa["posizione"]), (1, "interna", 1))
+        self.assertEqual((pb["tavolo"], pb["lato"], pb["posizione"], pb["esposto"]), (None, None, None, 0))
+
+        with self.assertRaises(DomainError):
+            self.repo.set_posizione(a, 1, "interna", 2, "boh")
+        with self.assertRaises(DomainError):
+            self.repo.set_posizione(a, 9, "interna", 2, "check")
+
+    def test_set_esposto_false_clears_slot(self):
+        pid = self._new("200009")
+        self.repo.set_posizione(pid, 4, "interna", 8, "check")
+        row = self.repo.set_esposto(pid, False)
+        self.assertEqual((row["esposto"], row["tavolo"], row["lato"], row["posizione"]), (0, None, None, None))
+
+    def test_repository_methods_initialize_lazily(self):
+        lazy = Database(self.db_path.parent / "lazy.db", self.backup_dir)
+        repo = ProductRepository(lazy)
+        with self.assertRaises(DomainError):
+            repo.get_by_id(1)
+        self.assertTrue(lazy._initialized)
 
 
 if __name__ == "__main__":

@@ -104,7 +104,7 @@ async def handle_unexpected_error(request: Request, exc: Exception) -> JSONRespo
 
 @asynccontextmanager
 async def lifespan(app: Starlette):
-    db.init_schema()
+    await asyncio.to_thread(db.ensure_initialized)
     yield
 
 
