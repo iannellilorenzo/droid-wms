@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -82,6 +83,25 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+LOGIN_ERRORS = {
+    "rate": "Troppi tentativi, attendi 5 minuti",
+    "pwd": "Password errata",
+}
+MAX_QTY_DELTA = 999
+
+
+def _optional_int(raw: Any, field: str) -> int | None:
+    """Intero opzionale da JSON: None/""/0 => None, altrimenti int valido o DomainError 400."""
+    if raw in (None, "", 0, "0"):
+        return None
+    if isinstance(raw, bool):
+        raise DomainError(f"Valore non valido per {field}", 400)
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError) as exc:
+        raise DomainError(f"Valore non valido per {field}", 400) from exc
+
+
 async def _read_json(request: Request) -> dict[str, Any]:
     try:
         payload = await request.json()
@@ -99,7 +119,9 @@ async def handle_domain_error(request: Request, exc: DomainError) -> JSONRespons
 
 
 async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-    return JSONResponse({"error": f"Errore interno: {exc}"}, status_code=500)
+    # Il traceback completo finisce comunque in server.log (Starlette rilancia l'eccezione
+    # a Uvicorn dopo aver inviato questa risposta): al client nessun dettaglio interno.
+    return JSONResponse({"error": "Errore interno del server: riprova o controlla server.log"}, status_code=500)
 
 
 @asynccontextmanager
@@ -111,26 +133,28 @@ async def lifespan(app: Starlette):
 async def page_login(request: Request) -> Response:
     if is_authenticated(request):
         return RedirectResponse(url="/", status_code=303)
-    err = request.query_params.get("err", "")
-    banner = f'<p class="text-amber text-sm mb-8">{err}</p>' if err else ""
+    message = LOGIN_ERRORS.get(request.query_params.get("err", ""))
+    banner = f'<p class="text-amber text-sm mb-8">{html.escape(message)}</p>' if message else ""
     return HTMLResponse(LOGIN_HTML.replace("__ERROR__", banner))
 
 
 async def action_login(request: Request) -> Response:
     client_ip = request.client.host if request.client else "unknown"
     if not check_rate_limit(client_ip):
-        return RedirectResponse(url="/login?err=Troppi+tentativi,+attendi+5+minuti", status_code=303)
+        return RedirectResponse(url="/login?err=rate", status_code=303)
 
     form = await request.form()
     password = str(form.get("password") or "")
     remember = form.get("remember") == "1"
     if not verify_app_password(password):
         record_failed_login(client_ip)
-        return RedirectResponse(url="/login?err=Password+errata", status_code=303)
+        return RedirectResponse(url="/login?err=pwd", status_code=303)
 
     clear_failed_logins(client_ip)
     resp = RedirectResponse(url="/", status_code=303)
-    cookie_kwargs = {"httponly": True, "samesite": "lax"}
+    # Secure quando la richiesta arriva in HTTPS (ngrok imposta X-Forwarded-Proto, che Uvicorn
+    # accetta da 127.0.0.1); resta utilizzabile anche in http://127.0.0.1 sul telefono.
+    cookie_kwargs = {"httponly": True, "samesite": "lax", "secure": request.url.scheme == "https"}
     if remember:
         cookie_kwargs["max_age"] = SETTINGS.remember_max_age
     resp.set_cookie(SETTINGS.session_cookie_name, create_session_token(remember=remember), **cookie_kwargs)
@@ -212,6 +236,8 @@ async def api_update_qty(request: Request) -> JSONResponse:
         delta = int(data.get("delta") or 0)
     except (TypeError, ValueError) as exc:
         raise DomainError("Delta quantità non valido", 400) from exc
+    if abs(delta) > MAX_QTY_DELTA:
+        raise DomainError(f"Delta quantità fuori intervallo (max ±{MAX_QTY_DELTA})", 400)
 
     row, movement_id = await asyncio.to_thread(products_repo.adjust_quantity, pid, delta)
     payload = serialize_product(row)
@@ -287,12 +313,12 @@ async def api_save_tavoli(request: Request) -> JSONResponse:
 async def api_update_posizione(request: Request) -> JSONResponse:
     pid = int(request.path_params["pid"])
     data = await _read_json(request)
-    raw_tav = data.get("tavolo")
-    tavolo = int(raw_tav) if raw_tav not in (None, "", 0, "0") else None
+    tavolo = _optional_int(data.get("tavolo"), "tavolo")
     lato = str(data.get("lato") or "").strip().lower() or None
-    raw_pos = data.get("posizione")
-    posizione = int(raw_pos) if raw_pos not in (None, "", 0, "0") else None
+    posizione = _optional_int(data.get("posizione"), "posizione")
     resolution = str(data.get("resolution") or "check").strip().lower()
+    if resolution not in ("check", "swap", "replace"):
+        raise DomainError("Risoluzione conflitto non valida", 400)
 
     res = await asyncio.to_thread(products_repo.set_posizione, pid, tavolo, lato, posizione, resolution)
     if res.get("conflict"):

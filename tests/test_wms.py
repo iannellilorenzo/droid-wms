@@ -340,5 +340,58 @@ class TestIntegrityConstraints(unittest.TestCase):
         self.assertTrue(lazy._initialized)
 
 
+class TestAppSecurity(unittest.TestCase):
+    """Test degli handler senza TestClient (httpx non è installato nel venv)."""
+
+    @staticmethod
+    def _request(path, query=b"", method="GET", headers=None):
+        from starlette.requests import Request
+        scope = {
+            "type": "http",
+            "method": method,
+            "path": path,
+            "query_string": query,
+            "headers": headers or [],
+            "scheme": "https",
+            "server": ("test", 443),
+            "client": ("127.0.0.1", 1234),
+        }
+        return Request(scope)
+
+    def test_login_error_banner_is_whitelisted_and_escaped(self):
+        import asyncio
+        import app as app_module
+
+        injected = b"err=%3Cmeta%20http-equiv%3Drefresh%20content%3D0%3Burl%3Dhttps%3A%2F%2Fevil%3E"
+        body = asyncio.run(app_module.page_login(self._request("/login", injected))).body.decode()
+        self.assertNotIn("http-equiv", body)
+        self.assertNotIn("evil", body)
+        self.assertNotIn("text-amber", body)
+
+        body = asyncio.run(app_module.page_login(self._request("/login", b"err=pwd"))).body.decode()
+        self.assertIn("Password errata", body)
+
+    def test_unexpected_error_does_not_leak_details(self):
+        import asyncio
+        import app as app_module
+
+        resp = asyncio.run(app_module.handle_unexpected_error(self._request("/api/x"), ValueError("segreto /percorso/interno")))
+        self.assertEqual(resp.status_code, 500)
+        self.assertNotIn("segreto", resp.body.decode())
+
+    def test_optional_int_validation(self):
+        import app as app_module
+
+        self.assertIsNone(app_module._optional_int(None, "tavolo"))
+        self.assertIsNone(app_module._optional_int("", "tavolo"))
+        self.assertIsNone(app_module._optional_int("0", "tavolo"))
+        self.assertEqual(app_module._optional_int("3", "tavolo"), 3)
+        self.assertEqual(app_module._optional_int(5, "posizione"), 5)
+        for bad in ("abc", "1.5", [1], True):
+            with self.subTest(bad=bad):
+                with self.assertRaises(DomainError):
+                    app_module._optional_int(bad, "tavolo")
+
+
 if __name__ == "__main__":
     unittest.main()
