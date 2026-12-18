@@ -4,6 +4,7 @@ import { BarcodeScanner } from './scanner.js?v=6.1.3';
 const TARGET_LABELS = { lenovo: 'TARGET LENOVO', hp: 'TARGET HP', intel: 'TARGET INTEL 3ª' };
 const THEME_STORAGE_KEY = 'droid_wms_ui_prefs_v1';
 const MAP_ZOOM_STORAGE_KEY = 'droid_wms_map_zoom_v1';
+const ASSIGN_MAX_RESULTS = 30;
 const DEFAULT_TAVOLI = [
   { id: 1, nome: 'Bancali' },
   { id: 2, nome: 'Professionali' },
@@ -125,17 +126,53 @@ function syncPickerToActiveTarget() {
   renderPaintCanvas();
 }
 
+function relativeLuminance({ r, g, b }) {
+  const lin = (c) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function contrastRatio(a, b) {
+  const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// Colore scelto dall'utente usato come TESTO: se su questo tema non si legge (es. giallo
+// su bianco, blu scuro su nero), lo scurisce/schiarisce quanto basta per contrasto >= 4.5:1.
+function readableTextColor(hex, theme) {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return hex;
+  const bg = theme === 'light' ? { r: 238, g: 240, b: 244 } : { r: 24, g: 24, b: 31 };
+  const toward = theme === 'light' ? 0 : 255;
+  for (let t = 0; t <= 1.0001; t += 0.05) {
+    const mixed = {
+      r: Math.round(rgb.r + (toward - rgb.r) * t),
+      g: Math.round(rgb.g + (toward - rgb.g) * t),
+      b: Math.round(rgb.b + (toward - rgb.b) * t),
+    };
+    if (contrastRatio(mixed, bg) >= 4.5) return rgbToHex(mixed.r, mixed.g, mixed.b);
+  }
+  return theme === 'light' ? '#000000' : '#ffffff';
+}
+
 function applyUiPreferences({ persist = true } = {}) {
   const root = document.documentElement;
   if (state.ui.theme === 'light') root.setAttribute('data-theme', 'light');
   else root.removeAttribute('data-theme');
   const rgb = hexToRgb(state.ui.accent);
-  const fg = rgb && (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255 > 0.58 ? '#09090b' : '#ffffff';
+  // testo sopra il colore pieno: nero o bianco, quello con più contrasto
+  const fg = rgb && contrastRatio(rgb, { r: 9, g: 9, b: 11 }) >= contrastRatio(rgb, { r: 255, g: 255, b: 255 }) ? '#09090b' : '#ffffff';
   root.style.setProperty('--accent', state.ui.accent);
   root.style.setProperty('--accent-fg', fg);
+  root.style.setProperty('--accent-text', readableTextColor(state.ui.accent, state.ui.theme));
   root.style.setProperty('--esposto-color', state.ui.esposto);
+  root.style.setProperty('--esposto-fg', readableTextColor(state.ui.esposto, state.ui.theme));
   root.style.setProperty('--delta-neg-color', state.ui.neg);
+  root.style.setProperty('--delta-neg-fg', readableTextColor(state.ui.neg, state.ui.theme));
   root.style.setProperty('--delta-pos-color', state.ui.pos);
+  root.style.setProperty('--delta-pos-fg', readableTextColor(state.ui.pos, state.ui.theme));
 
   if (el.themeToggleBtn) el.themeToggleBtn.textContent = state.ui.theme === 'dark' ? '🌙 Tema Scuro (attivo)' : '☀️ Tema Chiaro (attivo)';
   const activeHex = getTargetColor();
@@ -284,7 +321,7 @@ function populateDynamicFilters() {
   brandSelect.innerHTML = '<option value="">Tutti i marchi</option>' + brands.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
   brandSelect.value = brands.includes(curBrand) ? curBrand : '';
 
-  const ramOrder = ['4 GB', '8 GB', '12 GB', '16 GB', '24 GB', '32 GB', '64 GB'];
+  const ramOrder = ['4 GB', '6 GB', '8 GB', '12 GB', '16 GB', '24 GB', '32 GB', '64 GB'];
   const rams = [...new Set(state.products.map((p) => p.meta.ram).filter(Boolean))].sort((a, b) => ramOrder.indexOf(a) - ramOrder.indexOf(b));
   const ramSelect = document.getElementById('fRam');
   const curRam = ramSelect.value;
@@ -305,39 +342,52 @@ function populateDynamicFilters() {
   tableSelect.value = curTable;
 }
 
-function getFilteredProducts() {
+function getFilterContext() {
   const f = state.filters;
-  const terms = f.search.trim().toLowerCase().split(' ').filter(Boolean);
-  const maxP = f.maxPrice ? Number(f.maxPrice) : null;
+  return {
+    f,
+    terms: f.search.trim().toLowerCase().split(' ').filter(Boolean),
+    maxP: f.maxPrice ? Number(f.maxPrice) : null,
+  };
+}
 
-  const filtered = state.products.filter((p) => {
-    if (terms.length && !terms.every((t) => {
-      if (t.length === 1) return p._searchWords.some((w) => w.startsWith(t));
-      const compact = t.replace(/[^a-z0-9]/g, '');
-      return p._search.includes(t) || (compact.length >= 2 && p._searchCompact.includes(compact));
-    })) return false;
-    if (f.quick === 'esposti' && !p.esposto) return false;
-    if (f.quick === 'non_esposti' && p.esposto) return false;
-    if (f.quick === 'changed' && p.delta_oggi === 0) return false;
-    if (f.quick === 'restock' && (!p.esposto || p.giacenza > 1)) return false;
+function getFilteredProducts() {
+  const ctx = getFilterContext();
+  const f = ctx.f;
+  const filtered = state.products.filter((p) => productMatches(p, ctx));
+  sortProducts(filtered, f.sort);
+  return filtered;
+}
 
-    const targets = p.meta.targets || [];
-    if (f.target === 'all_target' && targets.length === 0) return false;
-    if (f.target === 'no_target' && targets.length > 0) return false;
-    if (f.target && f.target !== 'all_target' && f.target !== 'no_target' && !targets.includes(f.target)) return false;
+function productMatches(p, { f, terms, maxP } = getFilterContext()) {
+  if (terms.length && !terms.every((t) => {
+    if (t.length === 1) return p._searchWords.some((w) => w.startsWith(t));
+    const compact = t.replace(/[^a-z0-9]/g, '');
+    return p._search.includes(t) || (compact.length >= 2 && p._searchCompact.includes(compact));
+  })) return false;
+  if (f.quick === 'esposti' && !p.esposto) return false;
+  if (f.quick === 'non_esposti' && p.esposto) return false;
+  if (f.quick === 'changed' && p.delta_oggi === 0) return false;
+  if (f.quick === 'restock' && (!p.esposto || p.giacenza > 1)) return false;
 
-    if (f.brand && p.meta.marchio !== f.brand) return false;
-    if (f.ram && p.meta.ram !== f.ram) return false;
-    if (f.ssd && p.meta.ssd !== f.ssd) return false;
-    if (f.gpuOnly === 'yes' && !p.meta.gpu_dedicata) return false;
-    if (f.table === 'unassigned' && (!p.esposto || p.tavolo)) return false;
-    if (f.table && f.table !== 'unassigned' && String(p.tavolo || '') !== f.table) return false;
-    if (maxP !== null && (p.prezzo === null || p.prezzo > maxP)) return false;
-    return true;
-  });
+  const targets = p.meta.targets || [];
+  if (f.target === 'all_target' && targets.length === 0) return false;
+  if (f.target === 'no_target' && targets.length > 0) return false;
+  if (f.target && f.target !== 'all_target' && f.target !== 'no_target' && !targets.includes(f.target)) return false;
 
-  filtered.sort((a, b) => {
-    switch (f.sort) {
+  if (f.brand && p.meta.marchio !== f.brand) return false;
+  if (f.ram && p.meta.ram !== f.ram) return false;
+  if (f.ssd && p.meta.ssd !== f.ssd) return false;
+  if (f.gpuOnly === 'yes' && !p.meta.gpu_dedicata) return false;
+  if (f.table === 'unassigned' && (!p.esposto || p.tavolo)) return false;
+  if (f.table && f.table !== 'unassigned' && String(p.tavolo || '') !== f.table) return false;
+  if (maxP !== null && (p.prezzo === null || p.prezzo > maxP)) return false;
+  return true;
+}
+
+function sortProducts(list, sort) {
+  list.sort((a, b) => {
+    switch (sort) {
       case 'price_asc': return (a.prezzo ?? 999999) - (b.prezzo ?? 999999);
       case 'price_desc': return (b.prezzo ?? -1) - (a.prezzo ?? -1);
       case 'qty_desc': return b.giacenza - a.giacenza;
@@ -349,7 +399,6 @@ function getFilteredProducts() {
         return a.titolo.localeCompare(b.titolo, 'it');
     }
   });
-  return filtered;
 }
 
 function renderCardHtml(p) {
@@ -439,7 +488,7 @@ function renderStoreMap(filteredItems) {
       const ledColor = !prod ? '' : (!hasActiveFilter ? 'map-led--blue' : (matchingIds.has(prod.id) ? 'map-led--green' : 'map-led--red'));
       const isSel = state.selectedMapSlot && state.selectedMapSlot.tavolo === tableId && state.selectedMapSlot.lato === side && state.selectedMapSlot.posizione === pos;
       const cls = ['map-led', ledColor, isSel ? 'map-led--selected' : ''].filter(Boolean).join(' ');
-      html += `<button type="button" class="${cls}" data-map-slot="${tableId}:${side}:${pos}" aria-label="${getTableName(tableId)} ${side} ${pos}"></button>`;
+      html += `<button type="button" class="${cls}" data-map-slot="${tableId}:${side}:${pos}" aria-label="${escapeHtml(getTableName(tableId))} ${side} ${pos}"></button>`;
     }
     return html + '</div>';
   };
@@ -575,8 +624,57 @@ function patchSingleProduct(updated) {
   }
   const tpl = document.createElement('template');
   tpl.innerHTML = renderCardHtml(indexed).trim();
-  existingNode.replaceWith(tpl.content.firstElementChild);
+  const newNode = tpl.content.firstElementChild;
+  existingNode.replaceWith(newNode);
   updateStatsSummary();
+  scheduleRemovalIfFilteredOut(newNode, indexed.id);
+}
+
+// Un prodotto che dopo la modifica non rispetta più i filtri (es. "Non esposti" e lo metto
+// esposto) resta visibile un attimo, attenuato, così si vede cosa è successo; poi sparisce.
+const pendingRemovals = new Map();
+function scheduleRemovalIfFilteredOut(node, id) {
+  clearTimeout(pendingRemovals.get(id));
+  pendingRemovals.delete(id);
+  const current = state.products.find((p) => p.id === id);
+  if (!current || productMatches(current)) return;
+  node.classList.add('card--leaving');
+  pendingRemovals.set(id, setTimeout(() => {
+    pendingRemovals.delete(id);
+    const latest = state.products.find((p) => p.id === id);
+    if (latest && productMatches(latest)) {
+      node.classList.remove('card--leaving');
+      return;
+    }
+    node.remove();
+    if (!el.list.querySelector('article.card')) renderList();
+  }, 1500));
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // permesso negato o pagina non in primo piano: provo il metodo classico
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
 }
 
 async function loadProducts() {
@@ -669,12 +767,19 @@ function openAssignSlotModal(slot) {
 
 function renderAssignCandidates(query) {
   const q = query.trim().toLowerCase();
-  const list = state.products.filter((p) => !q || p._search.includes(q)).slice(0, 30);
+  // Prima i PC non ancora posizionati (quelli che di solito si vogliono mettere sul tavolo)
+  const matches = state.products
+    .filter((p) => !q || p._search.includes(q))
+    .sort((a, b) => (Boolean(a.tavolo) - Boolean(b.tavolo)) || a.titolo.localeCompare(b.titolo, 'it'));
+  const list = matches.slice(0, ASSIGN_MAX_RESULTS);
+  const more = matches.length > list.length
+    ? `<div class="text-muted text-sm">Mostrati ${list.length} di ${matches.length}: scrivi qualcosa per restringere.</div>`
+    : '';
   document.getElementById('assignCandidatesList').innerHTML = list.map((p) => `
     <button type="button" class="assign-item" data-assign-pid="${p.id}">
       <strong>${escapeHtml(p.titolo)}</strong><br>
       <span class="text-muted text-sm">${formatPrice(p.prezzo)} • ${p.tavolo ? `Attuale: ${escapeHtml(formatLocationShort(p))}` : 'Non posizionato'}</span>
-    </button>`).join('');
+    </button>`).join('') + (matches.length === 0 ? '<div class="text-muted text-sm">Nessun prodotto trovato.</div>' : more);
 }
 
 async function saveProductEan(id, ean) {
@@ -747,9 +852,8 @@ async function handleCardAction(action, id) {
       break;
     case 'scan-ean': await openEanModal(id); break;
     case 'copy-pim':
-      if (navigator.clipboard && product.codice_mw) {
-        await navigator.clipboard.writeText(product.codice_mw);
-        showToast(`PIM ${product.codice_mw} copiato`);
+      if (product.codice_mw) {
+        showToast(await copyText(product.codice_mw) ? `PIM ${product.codice_mw} copiato` : `Copia non riuscita: PIM ${product.codice_mw}`);
       }
       break;
     case 'toggle-specs':
@@ -865,10 +969,15 @@ function bindEvents() {
   document.getElementById('assignCandidatesList').addEventListener('click', async (ev) => {
     const btn = ev.target.closest('[data-assign-pid]');
     if (!btn || !state.assignTargetSlot) return;
-    state.activeProductId = Number(btn.dataset.assignPid);
+    const pid = Number(btn.dataset.assignPid);
+    const chosen = state.products.find((p) => p.id === pid);
+    // Prima un PC già esposto altrove veniva spostato in silenzio, lasciando un buco sull'altro tavolo
+    if (chosen && chosen.tavolo && !window.confirm(`"${chosen.titolo}" è già in ${formatLocationShort(chosen)}.\nSpostarlo qui? La posizione attuale verrà spenta.`)) return;
+    state.activeProductId = pid;
     state.locDraft = { ...state.assignTargetSlot };
     closeDialog('assignSlotModal');
-    await submitLocationUpdate('replace');
+    // 'check': se nel frattempo lo slot è stato occupato, compare il conflitto invece di sovrascrivere
+    await submitLocationUpdate('check');
   });
 
   document.getElementById('locTableSelect').addEventListener('change', (ev) => {
@@ -978,9 +1087,9 @@ function bindEvents() {
   document.getElementById('reportsModal').addEventListener('click', async (ev) => {
     const tabBtn = ev.target.closest('[data-report-tab]');
     if (tabBtn) { state.activeReportTab = tabBtn.dataset.reportTab; renderActiveReportTab(); return; }
-    if (ev.target.id === 'copyReportTextBtn' && state.reportData && navigator.clipboard) {
-      await navigator.clipboard.writeText(state.reportData[state.activeReportTab].text);
-      showToast('Report copiato negli appunti!');
+    if (ev.target.id === 'copyReportTextBtn' && state.reportData) {
+      const ok = await copyText(state.reportData[state.activeReportTab].text);
+      showToast(ok ? 'Report copiato negli appunti!' : 'Copia non riuscita: seleziona il testo e copialo a mano');
     }
   });
 
@@ -1060,6 +1169,8 @@ function bindEvents() {
     try {
       await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
       state.products = state.products.filter((p) => p.id !== id);
+      state.expandedIds.delete(id);
+      populateDynamicFilters();
       closeDialog('deleteConfirmModal'); renderList(); showToast('Prodotto eliminato');
     } catch (err) { showToast(err.message); }
   });
