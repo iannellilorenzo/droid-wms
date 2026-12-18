@@ -1,11 +1,11 @@
 // Lista prodotti: rendering delle card, patch mirate, azioni ottimistiche, caricamento.
-import { apiRequest } from './api.js?v=6.1.4';
-import { openPriceDialog } from './dialogs.js?v=6.1.4';
-import { openEanModal } from './ean.js?v=6.1.4';
-import { getFilteredProducts, populateDynamicFilters, productMatches, updateFilterBadge, updateStatsSummary } from './filters.js?v=6.1.4';
-import { openLocationModal, renderStoreMap } from './map.js?v=6.1.4';
-import { DEFAULT_TAVOLI, TARGET_LABELS, el, state } from './state.js?v=6.1.4';
-import { copyText, escapeHtml, formatLocationShort, formatPrice, indexProduct, openDialog, showToast } from './ui.js?v=6.1.4';
+import { apiRequest } from './api.js?v=6.2.0';
+import { openPriceDialog } from './dialogs.js?v=6.2.0';
+import { openEanModal } from './ean.js?v=6.2.0';
+import { getFilteredProducts, populateDynamicFilters, productMatches, updateFilterBadge, updateStatsSummary } from './filters.js?v=6.2.0';
+import { openLocationModal, renderStoreMap } from './map.js?v=6.2.0';
+import { DEFAULT_TAVOLI, TARGET_LABELS, el, state } from './state.js?v=6.2.0';
+import { copyText, escapeHtml, formatLocationShort, formatPrice, indexProduct, openDialog, showToast } from './ui.js?v=6.2.0';
 
 export function renderCardHtml(p) {
   const expanded = state.expandedIds.has(p.id);

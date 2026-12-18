@@ -1,5 +1,5 @@
 // Tema chiaro/scuro, colori personalizzati, contrasto e selettore colore tipo Paint.
-import { THEME_STORAGE_KEY, el, state } from './state.js?v=6.1.4';
+import { THEME_STORAGE_KEY, el, state } from './state.js?v=6.2.0';
 
 export function hexToRgb(hex) {
   const clean = hex.replace('#', '');

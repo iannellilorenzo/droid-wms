@@ -1,9 +1,9 @@
 // Scanner EAN (fotocamera / foto) e salvataggio del codice.
-import { apiRequest } from './api.js?v=6.1.4';
-import { patchSingleProduct } from './list.js?v=6.1.4';
-import { BarcodeScanner } from './scanner.js?v=6.1.4';
-import { el, state } from './state.js?v=6.1.4';
-import { closeDialog, openDialog, showToast } from './ui.js?v=6.1.4';
+import { apiRequest } from './api.js?v=6.2.0';
+import { patchSingleProduct } from './list.js?v=6.2.0';
+import { BarcodeScanner } from './scanner.js?v=6.2.0';
+import { el, state } from './state.js?v=6.2.0';
+import { closeDialog, openDialog, showToast } from './ui.js?v=6.2.0';
 
 export const scanner = new BarcodeScanner({
   videoEl: document.getElementById('eanVideo'),

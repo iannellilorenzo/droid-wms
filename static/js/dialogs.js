@@ -1,7 +1,7 @@
 // Dialog secondari: movimenti, prezzo, report, backup, tavoli.
-import { apiRequest } from './api.js?v=6.1.4';
-import { el, state } from './state.js?v=6.1.4';
-import { escapeHtml, openDialog } from './ui.js?v=6.1.4';
+import { apiRequest } from './api.js?v=6.2.0';
+import { el, state } from './state.js?v=6.2.0';
+import { escapeHtml, openDialog } from './ui.js?v=6.2.0';
 
 export const MOTIVO_LABELS = { manuale: '', creazione: 'nuovo prodotto' };
 

@@ -1,6 +1,6 @@
 // Filtri, ordinamento e statistiche della lista prodotti.
-import { el, state } from './state.js?v=6.1.4';
-import { escapeHtml } from './ui.js?v=6.1.4';
+import { el, state } from './state.js?v=6.2.0';
+import { escapeHtml } from './ui.js?v=6.2.0';
 
 export function populateDynamicFilters() {
   const brands = [...new Set(state.products.map((p) => p.meta.marchio).filter(Boolean))].sort();

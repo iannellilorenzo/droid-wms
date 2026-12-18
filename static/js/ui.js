@@ -1,7 +1,7 @@
 // Utility di interfaccia: toast, dialog, formattazione, appunti.
-import { scanner } from './ean.js?v=6.1.4';
-import { el, state } from './state.js?v=6.1.4';
-import { syncPickerToActiveTarget } from './theme.js?v=6.1.4';
+import { scanner } from './ean.js?v=6.2.0';
+import { el, state } from './state.js?v=6.2.0';
+import { syncPickerToActiveTarget } from './theme.js?v=6.2.0';
 
 export let toastTimer = null;
 export function showToast(message, { undoMovementId = null } = {}) {

@@ -1,12 +1,12 @@
-import { apiRequest } from './api.js?v=6.1.4';
-import { openBackupDialog, openMovementsDialog, openPriceDialog, openReportsDialog, openTablesDialog, renderActiveReportTab } from './dialogs.js?v=6.1.4';
-import { saveProductEan, scanner } from './ean.js?v=6.1.4';
-import { populateDynamicFilters } from './filters.js?v=6.1.4';
-import { handleCardAction, handleOptimisticQty, loadProducts, patchSingleProduct, renderList, renderLoadError } from './list.js?v=6.1.4';
-import { applyMapZoom, initMapZoom, openAssignSlotModal, openLocationModal, renderAssignCandidates, renderLocationPicker, submitLocationUpdate, updateMapScrollHints } from './map.js?v=6.1.4';
-import { MAX_CSV_BYTES, el, state } from './state.js?v=6.1.4';
-import { applyUiPreferences, initUiPreferences, setAccentFromHex, setAccentFromHsv, syncPickerToActiveTarget } from './theme.js?v=6.1.4';
-import { closeDialog, copyText, formatLocationShort, indexProduct, openDialog, showToast } from './ui.js?v=6.1.4';
+import { apiRequest } from './api.js?v=6.2.0';
+import { openBackupDialog, openMovementsDialog, openPriceDialog, openReportsDialog, openTablesDialog, renderActiveReportTab } from './dialogs.js?v=6.2.0';
+import { saveProductEan, scanner } from './ean.js?v=6.2.0';
+import { populateDynamicFilters } from './filters.js?v=6.2.0';
+import { handleCardAction, handleOptimisticQty, loadProducts, patchSingleProduct, renderList, renderLoadError } from './list.js?v=6.2.0';
+import { applyMapZoom, initMapZoom, openAssignSlotModal, openLocationModal, renderAssignCandidates, renderLocationPicker, submitLocationUpdate, updateMapScrollHints } from './map.js?v=6.2.0';
+import { MAX_CSV_BYTES, el, state } from './state.js?v=6.2.0';
+import { applyUiPreferences, initUiPreferences, setAccentFromHex, setAccentFromHsv, syncPickerToActiveTarget } from './theme.js?v=6.2.0';
+import { closeDialog, copyText, formatLocationShort, indexProduct, openDialog, showToast } from './ui.js?v=6.2.0';
 
 function bindEvents() {
   el.viewListBtn.addEventListener('click', () => {

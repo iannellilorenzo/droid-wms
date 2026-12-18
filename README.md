@@ -4,7 +4,7 @@
 
 droid-wms è una web app installabile (PWA) per chi lavora in un reparto di elettronica di consumo: tiene sotto controllo giacenze, prezzi, prodotti esposti e prodotti target dei brand, e a fine turno prepara da sola i report vendite da inviare. Gira interamente su uno smartphone Android, che fa da server, ed è raggiungibile in sicurezza da qualunque telefono tramite HTTPS.
 
-> Versione attuale: **6.1.4**
+> Versione attuale: **6.2.0**
 
 ---
 
@@ -17,13 +17,15 @@ In corsia le informazioni sono sparse: il gestionale aziendale dice quanti pezzi
 ### 📦 Inventario sempre aggiornato
 - Ricerca istantanea con le abbreviazioni da corsia: `slim5`, `omnibook5`, `rtx 4060` trovano subito il prodotto.
 - `+1` / `−1` con un tocco; ogni movimento è registrato e si annulla dal messaggio di conferma.
+- **Movimenti di oggi**: il registro della giornata, con *Annulla* su ogni riga ancora annullabile.
 - Filtri per marca, RAM, SSD, scheda video, prezzo massimo, esposti, da riassortire, variati oggi.
-- Import del CSV esportato dal gestionale del negozio: aggiorna giacenze e specifiche senza perdere prezzi, note e posizioni. Le righe problematiche vengono scartate una per una, con il motivo.
+- Import del CSV esportato dal gestionale del negozio: aggiorna giacenze e specifiche senza perdere prezzi, note e posizioni. Le righe problematiche (anche un EAN già legato a un altro PIM) vengono scartate una per una, con il motivo.
 
 ### 🗺️ Mappa del reparto
 - Vista dall'alto dei tavoli espositivi: due file per tavolo, otto posizioni ("lucine") per fila.
 - Ricerca e filtri si accendono sulla mappa: vedi subito *dove* sono esposti i modelli che cerchi.
 - Stati riconoscibili anche senza colori (piena, con anello, tratteggiata, vuota) e modalità *Lucine grandi* per l'uso a una mano.
+- Tocca una lucina per agire sul posto: `+1` / `−1`, prezzo, sposta, spegni. La barra in alto dice quanti esposti sono già sul tavolo e quanti restano da posizionare.
 - Assegna, sposta, scambia o spegni una posizione: i conflitti vengono sempre chiesti, mai risolti di nascosto.
 - Pulsante **📍 Dov'è** su ogni prodotto.
 
@@ -32,7 +34,7 @@ In corsia le informazioni sono sparse: il gestionale aziendale dice quanti pezzi
 - Classifica in automatico i prodotti delle campagne Lenovo, HP OmniBook 5/7/X e Intel Core Ultra serie 3.
 
 ### 📊 Report di fine turno pronti da copiare
-- Riepilogo delle vendite di oggi per campagna, con prezzi e medie, in un testo pronto da incollare in chat.
+- Riepilogo delle vendite di oggi per campagna, con prezzi e medie (per modello e per pezzo venduto), in un testo pronto da incollare in chat.
 - Chiusura giornata protetta da PIN, con backup automatico del database.
 
 ### 📷 Scanner EAN
@@ -42,7 +44,7 @@ In corsia le informazioni sono sparse: il gestionale aziendale dice quanti pezzi
 ### 🎨 Pensata per l'uso vero
 - Tema chiaro e scuro, colori personalizzabili (il testo si corregge da solo per restare leggibile).
 - Interfaccia ottimistica: i tocchi rispondono subito, la lista non salta e non perde lo scroll.
-- Si installa come app nella schermata Home.
+- Si installa come app nella schermata Home, con la sua icona.
 
 ---
 
@@ -66,7 +68,9 @@ In corsia le informazioni sono sparse: il gestionale aziendale dice quanti pezzi
 ### Sicurezza
 - Password e PIN salvati solo come hash `scrypt` nel file `.env` (permessi `600`, fuori da git).
 - Cookie di sessione firmati HMAC-SHA256, `HttpOnly`, `SameSite`, `Secure` su HTTPS.
-- Protezione CSRF, rate limit sul login, Content Security Policy e header di sicurezza.
+- Protezione CSRF, rate limit su login e PIN di chiusura, Content Security Policy e header di sicurezza.
+- **Esci da tutti i dispositivi** dal menu: invalida in un colpo ogni sessione aperta (telefono perso, password condivisa per sbaglio).
+- Senza `.env` l'app non ripiega su password o chiavi predefinite: le funzioni protette restano disattivate finché non le configuri.
 - Gli errori interni non vengono mai mostrati al client.
 
 ---
@@ -179,7 +183,9 @@ services/
   csv_importer.py       Import CSV idempotente, riga per riga
   reports.py            Report giornalieri
 scripts/wms-loop.sh     Supervisore con riavvio e rotazione dei log
-static/                 PWA: index.html, sw.js, manifest, css/, js/
+static/                 PWA: index.html, sw.js, manifest, icons/, css/
+static/js/              Moduli ES senza build: app (avvio ed eventi), state, ui, theme,
+                        filters, list, map, dialogs, ean, scanner, api
 tests/test_wms.py       Test automatici (unittest)
 ```
 
@@ -207,11 +213,15 @@ tests/test_wms.py       Test automatici (unittest)
 | `POST` | `/api/import-csv` | Import CSV (max 5 MB) |
 | `GET` | `/api/backups` | Elenco backup |
 | `POST` | `/api/close-day` | Chiusura giornata con PIN e backup |
+| `GET` | `/api/movements` | Movimenti di oggi, con indicazione di quelli annullabili |
+| `POST` | `/api/logout-all` | Invalida tutte le sessioni aperte |
+| `GET` | `/health` | Stato di app e database (senza login), per monitoraggio |
 
 ---
 
 ## Ultime versioni
 
+- **6.2.0 — in corsia senza giri:** azioni rapide dalla mappa, registro movimenti con Annulla, media HP anche per pezzo venduto, icona dell'app, *Esci da tutti i dispositivi*, endpoint `/health`, import CSV che non sovrascrive più un PIM per errore, frontend diviso in moduli.
 - **6.1.4 — dati affidabili:** report solo sulle vendite di oggi, pollici non più confusi con la RAM, mappa leggibile senza colori, colori personalizzati sempre leggibili, import CSV riga per riga, fotocamera che si spegne sempre.
 - **6.1.3 — stabilità e sicurezza:** niente più schermata bianca dopo i riavvii del tunnel, backup coerenti in WAL, vincoli di integrità sul database, login e messaggi d'errore blindati, log persistenti.
 

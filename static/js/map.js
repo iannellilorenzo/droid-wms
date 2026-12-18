@@ -1,8 +1,8 @@
 // Mappa del reparto: lucine, zoom, inspector, posizionamento e assegnazione.
-import { apiRequest } from './api.js?v=6.1.4';
-import { patchSingleProduct } from './list.js?v=6.1.4';
-import { ASSIGN_MAX_RESULTS, MAP_ZOOM_STORAGE_KEY, el, state } from './state.js?v=6.1.4';
-import { closeDialog, escapeHtml, formatLocationShort, formatPrice, getTableName, openDialog, showToast } from './ui.js?v=6.1.4';
+import { apiRequest } from './api.js?v=6.2.0';
+import { patchSingleProduct } from './list.js?v=6.2.0';
+import { ASSIGN_MAX_RESULTS, MAP_ZOOM_STORAGE_KEY, el, state } from './state.js?v=6.2.0';
+import { closeDialog, escapeHtml, formatLocationShort, formatPrice, getTableName, openDialog, showToast } from './ui.js?v=6.2.0';
 
 export function renderStoreMap(filteredItems) {
   const matchingIds = new Set(filteredItems.map((p) => p.id));

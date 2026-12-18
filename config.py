@@ -46,7 +46,7 @@ def _hash_from_env(hash_key: str, plain_key: str) -> str:
 @dataclass(frozen=True)
 class Settings:
     app_title: str = "droid-wms"
-    version: str = "6.1.4"
+    version: str = "6.2.0"
     # Intestazione del report: dati personali, quindi solo in .env (mai nel codice)
     promoter_name: str = os.getenv("PROMOTER_NAME", "")
     store_name: str = os.getenv("STORE_NAME", "")
