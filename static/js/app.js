@@ -469,6 +469,36 @@ function updateStatsSummary(items = getFilteredProducts()) {
   el.stats.textContent = `${items.length} modelli • ${totalPcs} pz • ${esposti.length} esposti${placement}`;
 }
 
+const MOTIVO_LABELS = { manuale: '', creazione: 'nuovo prodotto' };
+
+async function openMovementsDialog() {
+  const box = document.getElementById('movementsList');
+  box.innerHTML = '<div class="text-muted text-sm">Caricamento…</div>';
+  openDialog('movementsModal');
+  try {
+    const { movements } = await apiRequest('/api/movements');
+    const filterBtn = '<button type="button" class="btn btn--secondary btn--full mb-12" data-movements-filter>Mostra nella lista i prodotti variati oggi</button>';
+    if (!movements.length) {
+      box.innerHTML = `${filterBtn}<div class="text-muted text-sm">Nessun movimento registrato oggi.</div>`;
+      return;
+    }
+    box.innerHTML = filterBtn + movements.map((m) => {
+      const sign = m.delta > 0 ? `+${m.delta}` : String(m.delta);
+      const motivo = MOTIVO_LABELS[m.motivo] ?? m.motivo;
+      const undo = m.annullabile
+        ? `<button type="button" class="btn btn--secondary btn--sm" data-undo-movement="${m.id}">Annulla</button>`
+        : '';
+      return `<div class="report-row">
+        <div><strong>${escapeHtml(m.titolo_snapshot)}</strong><br>
+          <span class="text-muted text-sm">${escapeHtml(m.ora)} • ${m.giacenza_prima} → ${m.giacenza_dopo} pz${motivo ? ` • ${escapeHtml(motivo)}` : ''}</span></div>
+        <div class="row"><strong>${sign}</strong>${undo}</div>
+      </div>`;
+    }).join('');
+  } catch (err) {
+    box.innerHTML = `<div class="text-amber text-sm">${escapeHtml(err.message)}</div>`;
+  }
+}
+
 function openPriceDialog(product) {
   state.activeProductId = product.id;
   el.priceProductLabel.textContent = product.titolo;
@@ -1057,6 +1087,28 @@ function bindEvents() {
     if (cardEl) handleCardAction(actionEl.dataset.action, Number(cardEl.dataset.id));
   });
 
+  document.getElementById('movementsList').addEventListener('click', async (ev) => {
+    if (ev.target.closest('[data-movements-filter]')) {
+      closeDialog('movementsModal');
+      state.filters.quick = 'changed';
+      document.getElementById('quickFilter').value = 'changed';
+      renderList();
+      return;
+    }
+    const btn = ev.target.closest('[data-undo-movement]');
+    if (!btn) return;
+    btn.disabled = true;
+    try {
+      const restored = await apiRequest(`/api/undo/${btn.dataset.undoMovement}`, { method: 'POST' });
+      patchSingleProduct(restored);
+      showToast('Movimento annullato');
+      await openMovementsDialog();
+    } catch (err) {
+      btn.disabled = false;
+      showToast(err.message);
+    }
+  });
+
   el.toastUndoBtn.addEventListener('click', async () => {
     const mid = state.lastMovementId;
     if (!mid) return;
@@ -1105,12 +1157,7 @@ function bindEvents() {
       case 'add-product': openDialog('addProductModal'); break;
       case 'import-csv': openDialog('importCsvModal'); break;
       case 'reports': await openReportsDialog(); break;
-      case 'movements':
-        state.filters.quick = 'changed';
-        document.getElementById('quickFilter').value = 'changed';
-        renderList();
-        showToast('Filtro: variazioni di oggi');
-        break;
+      case 'movements': await openMovementsDialog(); break;
       case 'tables': openTablesDialog(); break;
       case 'customize': openDialog('customizeModal'); break;
       case 'backups': await openBackupDialog(); break;

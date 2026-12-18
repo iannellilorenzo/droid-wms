@@ -660,12 +660,18 @@ class ProductRepository:
     def list_recent_movements(self, limit: int = 50) -> list[dict[str, Any]]:
         self.db.ensure_initialized()
         with DB_LOCK, self.db.connect() as conn:
+            # Solo la giornata locale corrente, con l'indicazione se l'Annulla è ancora possibile
+            # (stesse regole di undo_movement: niente creazioni, giacenza non cambiata dopo).
             rows = conn.execute(
                 """
-                SELECT id, prodotto_id, titolo_snapshot, delta, giacenza_prima, giacenza_dopo, motivo,
-                       strftime('%H:%M', created_at, 'localtime') AS ora
-                  FROM movimenti
-                 ORDER BY id DESC
+                SELECT m.id, m.prodotto_id, m.titolo_snapshot, m.delta, m.giacenza_prima, m.giacenza_dopo,
+                       m.motivo, strftime('%H:%M', m.created_at, 'localtime') AS ora,
+                       CASE WHEN m.motivo != 'creazione' AND p.id IS NOT NULL AND p.giacenza = m.giacenza_dopo
+                            THEN 1 ELSE 0 END AS annullabile
+                  FROM movimenti AS m
+                  LEFT JOIN prodotti AS p ON p.id = m.prodotto_id
+                 WHERE date(m.created_at, 'localtime') = date('now', 'localtime')
+                 ORDER BY m.id DESC
                  LIMIT ?
                 """,
                 (limit,),

@@ -135,6 +135,19 @@ class TestRepositoryAndReports(unittest.TestCase):
         self.assertEqual(omni5_sec["prezzi_mancanti"], 0)
         self.assertIn("Media prezzo OmniBook 5: € 800,00 (per pezzo venduto: € 750,00)", reports["hp"]["text"])
 
+    def test_movements_list_today_with_undo_flag(self):
+        p = int(self.repo.create(codice_mw="589800", ean=None, titolo="PC movimenti", prezzo=500.0, giacenza=5)["id"])
+        self.repo.adjust_quantity(p, -1)
+        self.repo.adjust_quantity(p, -1)
+        with raw_conn(self.test_db.db_path) as conn:
+            conn.execute("INSERT INTO movimenti (prodotto_id, titolo_snapshot, delta, giacenza_prima, giacenza_dopo, created_at) "
+                         "VALUES (?, 'ieri', -1, 9, 8, datetime('now', '-2 days'))", (p,))
+        movs = self.repo.list_recent_movements()
+        self.assertNotIn("ieri", [m["titolo_snapshot"] for m in movs])
+        by_motivo = [(m["motivo"], m["giacenza_dopo"], m["annullabile"]) for m in movs]
+        # solo l'ultimo -1 (giacenza attuale 3) è annullabile; il primo è superato, la creazione mai
+        self.assertEqual(by_motivo, [("manuale", 3, 1), ("manuale", 4, 0), ("creazione", 5, 0)])
+
     def test_hp_average_skips_missing_prices_and_says_so(self):
         p1 = self.repo.create(codice_mw="589791", ean=None, titolo="HP — OmniBook 7 Aero 13", prezzo=1000.0, giacenza=3)
         p2 = self.repo.create(codice_mw="589792", ean=None, titolo="HP — OmniBook 7 Flip 14", prezzo=None, giacenza=3)
