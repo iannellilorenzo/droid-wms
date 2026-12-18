@@ -28,9 +28,10 @@ _load_dotenv(BASE_DIR / ".env")
 class Settings:
     app_title: str = "droid-wms"
     version: str = "6.1.4"
-    promoter_name: str = ""
-    store_name: str = ""
-    shift_hours: str = ""
+    # Intestazione del report: dati personali, quindi solo in .env (mai nel codice)
+    promoter_name: str = os.getenv("PROMOTER_NAME", "")
+    store_name: str = os.getenv("STORE_NAME", "")
+    shift_hours: str = os.getenv("SHIFT_HOURS", "")
     base_dir: Path = BASE_DIR
     static_dir: Path = BASE_DIR / "static"
     db_path: Path = Path(os.getenv("DB_PATH") or str(BASE_DIR / "inventario.db"))

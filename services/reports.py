@@ -27,11 +27,16 @@ def _clean_model_label(row: dict[str, Any], brand: str) -> str:
 
 def build_daily_reports(sales_rows: list[dict[str, Any]], previous_days_movements: int = 0) -> dict[str, Any]:
     today_str = date.today().strftime("%d/%m/%Y")
-    header = (
-        f"Promoter: {SETTINGS.promoter_name}\n"
-        f"Punto Vendita: {SETTINGS.store_name}\n"
-        f"Data: {today_str} | Orario: {SETTINGS.shift_hours}"
-    )
+    # Le righe non configurate in .env (PROMOTER_NAME, STORE_NAME, SHIFT_HOURS) vengono omesse
+    header_lines = []
+    if SETTINGS.promoter_name:
+        header_lines.append(f"Promoter: {SETTINGS.promoter_name}")
+    if SETTINGS.store_name:
+        header_lines.append(f"Punto Vendita: {SETTINGS.store_name}")
+    date_line = f"Data: {today_str}"
+    if SETTINGS.shift_hours:
+        date_line += f" | Orario: {SETTINGS.shift_hours}"
+    header = "\n".join([*header_lines, date_line])
 
     lenovo_items: list[dict[str, Any]] = []
     intel_items: list[dict[str, Any]] = []

@@ -878,7 +878,9 @@ function renderActiveReportTab() {
   const staleHtml = stale > 0
     ? `<div class="conflict-box text-sm mb-12">⚠️ Ci sono ${stale} movimenti di giorni precedenti non chiusi: non sono conteggiati qui. Usa "Chiudi giornata" per azzerarli.</div>`
     : '';
-  const metaHtml = `${staleHtml}<div class="report-meta"><strong>${escapeHtml(data.meta.promoter)}</strong> • ${escapeHtml(data.meta.store)}<br><span class="text-muted">Data: ${escapeHtml(data.meta.date)} • Orario: ${escapeHtml(data.meta.hours)}</span></div>`;
+  const who = [data.meta.promoter ? `<strong>${escapeHtml(data.meta.promoter)}</strong>` : '', escapeHtml(data.meta.store || '')].filter(Boolean).join(' • ');
+  const when = `Data: ${escapeHtml(data.meta.date)}${data.meta.hours ? ` • Orario: ${escapeHtml(data.meta.hours)}` : ''}`;
+  const metaHtml = `${staleHtml}<div class="report-meta">${who ? `${who}<br>` : ''}<span class="text-muted">${when}</span></div>`;
   if (state.activeReportTab === 'lenovo' || state.activeReportTab === 'intel') {
     const block = data[state.activeReportTab];
     const itemsHtml = block.items.length
