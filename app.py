@@ -37,12 +37,12 @@ LOGIN_HTML = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Login — droid-wms</title>
-  <link rel="stylesheet" href="/static/css/app.css?v=6.1.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=__VERSION__">
 </head>
 <body>
   <main class="login-shell">
     <section class="card">
-      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v6.1.0</span></h1>
+      <h1 class="brand__title mb-12">droid-wms <span class="brand__ver">v__VERSION__</span></h1>
       __ERROR__
       <form method="post" action="/login">
         <div class="mb-8">
@@ -135,7 +135,7 @@ async def page_login(request: Request) -> Response:
         return RedirectResponse(url="/", status_code=303)
     message = LOGIN_ERRORS.get(request.query_params.get("err", ""))
     banner = f'<p class="text-amber text-sm mb-8">{html.escape(message)}</p>' if message else ""
-    return HTMLResponse(LOGIN_HTML.replace("__ERROR__", banner))
+    return HTMLResponse(LOGIN_HTML.replace("__VERSION__", html.escape(SETTINGS.version)).replace("__ERROR__", banner))
 
 
 async def action_login(request: Request) -> Response:

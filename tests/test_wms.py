@@ -370,6 +370,9 @@ class TestAppSecurity(unittest.TestCase):
 
         body = asyncio.run(app_module.page_login(self._request("/login", b"err=pwd"))).body.decode()
         self.assertIn("Password errata", body)
+        self.assertIn(f"v{app_module.SETTINGS.version}", body)
+        self.assertIn(f"app.css?v={app_module.SETTINGS.version}", body)
+        self.assertNotIn("__VERSION__", body)
 
     def test_unexpected_error_does_not_leak_details(self):
         import asyncio

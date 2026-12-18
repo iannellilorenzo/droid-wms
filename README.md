@@ -1,6 +1,14 @@
-# droid-wms (v6.1.2)
+# droid-wms (v6.1.3)
 
 Gestionale mobile-first (PWA) per il controllo inventario, giacenze, prezzi, esposizione in corsia e prodotti target in punto vendita di elettronica, progettato per girare localmente su Android (**Termux** su Samsung Galaxy S22) ed essere esposto in HTTPS tramite tunnel **ngrok**.
+
+### Novità v6.1.3 (stabilità e sicurezza)
+
+- **Fine della schermata bianca dopo riavvii o scadenza del cookie ngrok:** il Service Worker non intercetta più navigazione, `/login` e `/api/` (Network-Only) e mette in cache solo asset statici validi (mai HTML o errori 5xx); il client API invia `ngrok-skip-browser-warning` e segnala in chiaro tunnel giù o pagina intermedia, con pulsante *Ricarica pagina*.
+- **Backup coerenti anche in WAL** tramite SQLite Online Backup API, verificati con `integrity_check`, permessi `600`; la rotazione (30) non cancella più i backup manuali o pre-migrazione.
+- **Vincoli di integrità sul DB:** indice univoco sugli slot (`tavolo`, `lato`, `posizione`) e trigger di validazione, aggiunti con migrazione idempotente preceduta da backup verificato `pre_vincoli_*.db`.
+- **Sicurezza:** banner del login non più iniettabile, errori 500 senza dettagli interni, input di posizione e quantità validati, cookie `Secure` in HTTPS.
+- **Termux:** log di server e tunnel in append con rotazione (`*.prev.log`), CA bundle per ngrok sotto `termux-chroot`, DNS anche IPv6.
 
 ---
 
@@ -32,6 +40,7 @@ Gestionale mobile-first (PWA) per il controllo inventario, giacenze, prezzi, esp
   - Credenziali salvate esclusivamente come hash salted (`scrypt`) in `.env` con permessi `600`.
   - Protezione CSRF (`Sec-Fetch-Site` + header `X-Requested-With`), rate-limit sul login e header di sicurezza (`CSP`, `X-Frame-Options: DENY`, `nosniff`).
   - Chiusura giornata protetta da PIN con backup automatico del database e azzeramento dei contatori giornalieri.
+  - Backup tramite SQLite Online Backup API (coerenti anche in WAL) e vincoli di integrità su slot e giacenze.
 
 ---
 
@@ -47,19 +56,21 @@ Gestionale mobile-first (PWA) per il controllo inventario, giacenze, prezzi, esp
 │   ├── catalog.py             # Checksum GTIN/EAN, parser hardware multi-marca, regole Target
 │   ├── csv_importer.py        # Parser e importazione idempotente CSV inventario
 │   └── reports.py             # Generatore report giornalieri Lenovo, Intel 3ª e HP
+├── scripts/
+│   └── wms-loop.sh            # Riavvio automatico con log in append e rotazione (usato dal boot)
 ├── tests/
 │   └── test_wms.py            # Suite di test automatici (unittest)
 ├── static/
 │   ├── index.html             # Markup semantico PWA con <dialog> nativi e vista Mappa UCS
 │   ├── manifest.json          # Manifest PWA standalone
-│   ├── sw.js                  # Service Worker (Network-First per HTML/API, Cache-First asset)
+│   ├── sw.js                  # Service Worker (Network-Only per navigazione/API, Cache-First asset statici)
 │   ├── css/
 │   │   └── app.css            # Cascade layers (@layer), Design Tokens CSS, tema chiaro/scuro e mappa
 │   └── js/
-│       ├── api.js             # Client fetch centralizzato con header CSRF
+│       ├── api.js             # Client fetch centralizzato (CSRF, header ngrok, errori di rete chiari)
 │       ├── scanner.js         # Classe BarcodeScanner (BarcodeDetector + ZXing + foto)
 │       └── app.js             # State management, DOM patching, mappa luci e Paint picker
-├── backups/                   # Backup automatici SQLite (rotazione ultimi 30 file)
+├── backups/                   # Backup SQLite verificati (rotazione ultimi 30 automatici, manuali preservati)
 └── .env                       # Segreti e hash credenziali (non tracciato da Git)
 ```
 
